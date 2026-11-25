@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.db
+*.db-*
+.env
+# personal data — never commit
+data/profile.yaml
+data/resume.*
+data/stories/
+data/connections.csv
+data/companies.local.yaml
