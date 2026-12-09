@@ -28,6 +28,9 @@ describe("classify", () => {
     ["Attach resume", "file", "resume"],
     ["cover letter", "file", "coverLetter"],
     ["Country", "combobox", "country"],
+    ["Location (City)", "combobox", "location"],
+    ["Degree", "combobox", "degree"],
+    ["Discipline", "combobox", "discipline"],
     ["Pronouns", "checkbox", "unknown"],
   ] as const)("%s (%s) → %s", (label, kind, key) => expect(classify(label, kind)).toBe(key));
 });

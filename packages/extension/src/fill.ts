@@ -14,6 +14,44 @@ export function describeWant(want: Want): string {
   return candidates(want).map(String).join(" / ");
 }
 
+const US_STATES: Record<string, string> = {
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut",
+  DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois",
+  IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland",
+  MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana",
+  NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York",
+  NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania",
+  RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
+  VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+};
+
+const unique = (xs: string[]) => [...new Set(xs.filter((x) => x.trim()))];
+
+/**
+ * "Rockville, MD" → ["Rockville, Maryland, United States", "Rockville, Maryland", "Rockville, MD"].
+ * Geocoded city pickers (Greenhouse "Location (City)") use the long form. The bare city is
+ * deliberately excluded: it could match the same city name in another state.
+ */
+export function locationCandidates(loc: string): string[] {
+  const m = loc.match(/^\s*([^,]+?)\s*,\s*([A-Za-z. ]+?)\s*(?:,\s*(?:USA?|United States(?: of America)?))?\s*$/);
+  if (!m) return [loc];
+  const [, city, st] = m as unknown as [string, string, string];
+  const full = US_STATES[st.replace(/\./g, "").toUpperCase()] ?? st;
+  return unique([`${city}, ${full}, United States`, `${city}, ${full}`, loc]);
+}
+
+/** "Bachelor of Arts" → also the generic level names ATS dropdowns use ("Bachelor's Degree", …). */
+export function degreeCandidates(degree: string | null | undefined): string[] | null {
+  if (!degree) return null;
+  const d = degree.toLowerCase();
+  const out = [degree];
+  if (/bachelor|^b\.?\s?(a|s|sc|eng)\.?$/.test(d)) out.push("Bachelor's Degree", "Bachelor's", "Bachelors", "Bachelor");
+  else if (/master|^m\.?\s?(a|s|sc|eng)\.?$|^mba$/.test(d)) out.push("Master's Degree", "Master's", "Masters", "Master");
+  else if (/ph\.?\s?d|doctor/.test(d)) out.push("Doctorate", "PhD", "Ph.D.", "Doctor of Philosophy");
+  else if (/associate/.test(d)) out.push("Associate's Degree", "Associate's", "Associate");
+  return unique(out);
+}
+
 export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): Value {
   switch (key) {
     case "firstName": return p.name.first;
@@ -27,7 +65,7 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): 
     case "website": return p.links.website;
     case "currentCompany": return p.currentCompany;
     case "currentTitle": return p.currentTitle;
-    case "location": return p.location;
+    case "location": return locationCandidates(p.location);
     // Phone-country pickers append dial codes ("United States +1"); address dropdowns don't.
     case "country": return ["United States +1", "United States", "United States of America"];
     case "workAuth": return p.workAuth.authorizedUS;
@@ -42,7 +80,8 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): 
     case "eeoVeteran": return p.eeo.veteran;
     case "eeoDisability": return p.eeo.disability;
     case "school": return p.education?.school ?? null;
-    case "degree": return p.education?.degree ?? null;
+    case "degree": return degreeCandidates(p.education?.degree);
+    case "discipline": return p.education?.field ?? null;
     case "yearsExperience": return p.yearsExperience == null ? null : String(p.yearsExperience);
     default: return null;
   }
@@ -50,7 +89,8 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): 
 
 const DECLINE = /decline|prefer not|don.?t wish|do not wish|not to (answer|disclose|say)/i;
 
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+// Curly quotes/apostrophes are common in ATS option labels ("Bachelor’s Degree").
+const norm = (s: string) => s.toLowerCase().replace(/[\u2018\u2019\u02bc`]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, " ").trim();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Whole-word containment, so "male" doesn't match "female". */
 const containsWord = (hay: string, needle: string) => new RegExp(`(^|[^a-z0-9])${escapeRe(needle)}($|[^a-z0-9])`).test(hay);
@@ -150,6 +190,8 @@ function visibleOptions(input: HTMLElement): HTMLElement[] {
  * Searchable dropdowns (react-select on Greenhouse, Lever location autocomplete): open the menu,
  * optionally type to filter, then click the matching option.
  */
+export const TYPED_SEARCH_TIMEOUT_MS = 3000;
+
 export async function setCombobox(input: HTMLInputElement, want: Want): Promise<boolean> {
   const control = (input.closest("[class*='control']") as HTMLElement | null) ?? input;
   const waitOptions = (ms: number) =>
@@ -177,15 +219,19 @@ export async function setCombobox(input: HTMLInputElement, want: Want): Promise<
     if (i >= 0) return pick(initial[i]!);
   }
 
-  // Long lists (countries, schools) or no match yet: type each string candidate to filter, in priority order.
+  // Long lists (countries, schools) or async search (city geocoders): type each string candidate,
+  // then poll until a matching option shows up. Polling for a *match* (not just any options) rides
+  // out loading states and stale results from the previous query.
   for (const c of candidates(want)) {
     if (typeof c !== "string") continue;
     setNativeValue(input, c, { blur: false });
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); // ensure menu is open
-    await sleep(250);
-    const filtered = await waitOptions(1500);
-    const i = filtered ? matchOption(texts(filtered), c) : -1;
-    if (i >= 0) return pick(filtered![i]!);
+    const hit = await waitFor(() => {
+      const opts = visibleOptions(input);
+      const i = matchOption(texts(opts), c);
+      return i >= 0 ? opts[i] : null;
+    }, TYPED_SEARCH_TIMEOUT_MS);
+    if (hit) return pick(hit);
     setNativeValue(input, "", { blur: false });
   }
 
