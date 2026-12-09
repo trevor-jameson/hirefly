@@ -1,0 +1,70 @@
+# claude_job_search
+
+A personal job-application pipeline. Discover postings, fill ATS forms (Greenhouse/Lever/Ashby) from a local profile, draft free-text answers from a story bank via headless Claude, and track applications. The user reviews and submits every application; nothing auto-submits.
+
+Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8).
+
+## Layout (pnpm monorepo, TypeScript, Node 22)
+- `packages/core`: drizzle/SQLite schema (`src/schema.ts`), migrations (`drizzle/`), `openDb()`, normalization/dedupe, `profile.ts` (zod schema for `data/profile.yaml`, NYC/DC variant selection).
+- `packages/service`: Fastify on `127.0.0.1:4517`. CORS allows only `chrome-extension://` and localhost.
+  - `llm.ts` is the **only** Claude entrypoint. It spawns `claude -p` with `--json-schema` structured output, no tools, `--strict-mcp-config`, a concurrency cap, and retries. It runs on the user's subscription, not an API key. Pass `tools: "connectors"` for Gmail.
+  - `answer.ts`: drafts answers from resume + `data/stories/*.md` + approved past answers. Exact reuse happens only for the same question at the same company.
+  - `context.ts`: read-only access to `data/`. Resume text comes from `.docx` via macOS `textutil`.
+  - Routes: `/health`, `/profile`, `/resume/:variant`, `/jobs/upsert`, `/answer`, `/answer/approve`, `/applications`, `/llm/ping`.
+- `packages/extension`: MV3 extension bundled with esbuild (`build.mjs`, `public/manifest.json`), output to `dist/` (gitignored).
+  - `fields.ts`: label-based scanner and classifier, shared by all ATSs.
+  - `fill.ts`: React-safe filling, including react-select comboboxes and resume upload via `DataTransfer`.
+  - `ats.ts`: ATS public-API job metadata.
+  - `content.ts`, `background.ts`, `sidepanel.ts`.
+- `data/` (**gitignored, personal**): `profile.yaml`, `resume_nyc/`, `resume_dc/`, `stories/`, `jobsearch.db`.
+
+## Commands
+```sh
+pnpm install
+pnpm test                                # vitest, all packages
+pnpm typecheck
+pnpm service                             # dev server (tsx watch) on :4517
+pnpm --filter @cjs/extension build       # then reload the unpacked extension from packages/extension/dist
+pnpm db:generate                         # after editing core/src/schema.ts
+```
+
+## Rules
+- **Never edit the resume files** (`data/resume_*`). Suggest changes as text; the user applies them.
+- Never commit anything under `data/`. Test fixtures live in `packages/*/test/fixtures`.
+- Written answers never mention defense, government, clearance, or intelligence. This is enforced in `SYSTEM_PROMPT` in `service/src/answer.ts`.
+- Never auto-submit applications or auto-send email. Gmail work creates drafts only.
+- LinkedIn is read-only: alert emails plus the Connections.csv export. No scraping or browser automation on LinkedIn.
+
+## Extension conventions (learned the hard way)
+- Profile answers can be a string, a boolean, or a priority-ordered list (`Want` in `fill.ts`). `matchOption` tries tiers in order: exact, decline-equivalence, prefix, then whole-word containment ("Male" must never match "Female"). Curly apostrophes are normalized.
+- react-select: **never fire `blur` while typing a filter** (`setNativeValue(..., { blur: false })`). Blur closes the menu and clears the search.
+- Combobox timing is deliberately tight, because the user rejected a slow version:
+  - menu open: 300 ms
+  - short lists (≤15 options): match what's visible, never type
+  - long local lists: 300 ms per query
+  - remote search (menu empty until typing): one query, 3 s
+  - Tests assert these limits. Don't add per-candidate network waits.
+- jsdom lacks `CSS.escape` and `DataTransfer`; they're polyfilled in `packages/extension/test/setup.ts`. The combobox mock in `fill.test.ts` models react-select blur, and remote (geocoder) mode.
+
+## Status (2026-12-09)
+Done:
+- Phase 0: scaffold
+- Phase 2: answer engine
+- Phase 3: extension
+
+Live-tested by the user on Greenhouse:
+- Standard fields and EEO lists work.
+- The Country fix is confirmed.
+- The Location (City), Degree and Discipline fixes (`00c7ff3`) are **not yet confirmed live**.
+
+Open items:
+- Confirm `00c7ff3` on Greenhouse, including fill speed.
+- Lever and Ashby have not been live-tested. Ashby yes/no button questions are unsupported.
+- Phase 1 story-bank interview is paused; see `data/stories/_interview-log.md`. Drafts are thin until it's finished.
+- `data/profile.yaml` TODOs: work auth, sponsorship, salary, DC start date, howDidYouHear.
+- Not started:
+  - Phase 4: discovery cron
+  - Phase 5: Gmail status tracking (Google Calendar connector not yet authorized)
+  - Phase 6: LinkedIn connections
+  - Phase 7: interview prep
+  - Phase 8: dashboard
