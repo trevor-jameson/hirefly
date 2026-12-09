@@ -18,6 +18,9 @@ const Variant = z.object({
   startDate: z.string().nullable(),
 });
 
+const EeoAnswer = z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).nullable();
+export type EeoAnswer = z.infer<typeof EeoAnswer>;
+
 export const ProfileSchema = z.object({
   name: z.object({ first: z.string(), last: z.string(), preferred: z.string().nullable(), middleInitial: z.string().nullable() }),
   email: z.string(),
@@ -36,13 +39,16 @@ export const ProfileSchema = z.object({
     requiresSponsorship: z.boolean().nullable(),
   }),
   compExpectation: z.object({ nyc: z.string().nullable(), dc: z.string().nullable() }),
-  /** EEO answers. null => leave untouched for the user. Use exact-ish option text, e.g. "Decline to self-identify". */
+  /**
+   * EEO answers. null => leave untouched for the user. A string, or a priority-ordered list of
+   * acceptable option texts (boards word options differently, e.g. ["Male", "Man"]).
+   */
   eeo: z.object({
-    gender: z.string().nullable(),
-    race: z.string().nullable(),
-    hispanicLatino: z.string().nullable(),
-    veteran: z.string().nullable(),
-    disability: z.string().nullable(),
+    gender: EeoAnswer,
+    race: EeoAnswer,
+    hispanicLatino: EeoAnswer,
+    veteran: EeoAnswer,
+    disability: EeoAnswer,
   }),
   howDidYouHear: z.string().nullable(),
   variants: z.object({ nyc: Variant, dc: Variant }),

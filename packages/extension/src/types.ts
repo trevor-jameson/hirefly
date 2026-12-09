@@ -35,6 +35,8 @@ export interface JobMeta {
   comp?: string | null;
 }
 
+export type EeoAnswer = string | string[] | null;
+
 /** Profile as served by GET /profile (variant already merged in). */
 export interface FlatProfile {
   name: { first: string; last: string; preferred: string | null; middleInitial: string | null };
@@ -47,7 +49,8 @@ export interface FlatProfile {
   education: { school: string; degree: string; field: string; year: string } | null;
   workAuth: { authorizedUS: boolean | null; requiresSponsorship: boolean | null };
   compExpectation: { nyc: string | null; dc: string | null };
-  eeo: { gender: string | null; race: string | null; hispanicLatino: string | null; veteran: string | null; disability: string | null };
+  /** Each answer is one string or a priority-ordered list of acceptable option texts. */
+  eeo: { gender: EeoAnswer; race: EeoAnswer; hispanicLatino: EeoAnswer; veteran: EeoAnswer; disability: EeoAnswer };
   howDidYouHear: string | null;
   location: string;
   resumeFile: string;

@@ -1,7 +1,18 @@
 import { findById } from "./fields.js";
 import type { FieldKey, FillReport, FlatProfile, ScannedField } from "./types.js";
 
-type Value = string | boolean | null;
+/** A profile answer. A list means "acceptable answers in priority order"; the first one a form offers wins. */
+export type Want = string | boolean | string[];
+type Value = Want | null;
+
+/** Candidates in priority order. Empty/blank entries are dropped. */
+export function candidates(want: Want): (string | boolean)[] {
+  return (Array.isArray(want) ? want : [want]).filter((w) => typeof w === "boolean" || w.trim() !== "");
+}
+
+export function describeWant(want: Want): string {
+  return candidates(want).map(String).join(" / ");
+}
 
 export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): Value {
   switch (key) {
@@ -38,9 +49,24 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): 
 
 const DECLINE = /decline|prefer not|don.?t wish|do not wish|not to (answer|disclose|say)/i;
 
-/** Pick the option best matching the desired value. Booleans map to yes/no options. */
-export function matchOption(options: string[], want: string | boolean): number {
-  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Whole-word containment, so "male" doesn't match "female". */
+const containsWord = (hay: string, needle: string) => new RegExp(`(^|[^a-z0-9])${escapeRe(needle)}($|[^a-z0-9])`).test(hay);
+
+/**
+ * Pick the option best matching the desired value. Booleans map to yes/no options.
+ * For a list, candidates are tried in order and the first that matches any option wins.
+ */
+export function matchOption(options: string[], want: Want): number {
+  for (const c of candidates(want)) {
+    const i = matchOne(options, c);
+    if (i >= 0) return i;
+  }
+  return -1;
+}
+
+function matchOne(options: string[], want: string | boolean): number {
   const opts = options.map(norm);
   if (typeof want === "boolean") {
     const re = want ? /^(yes|i am|i do|i will|true)\b/ : /^(no|i am not|i do not|i don.?t|i will not|false)\b/;
@@ -55,7 +81,7 @@ export function matchOption(options: string[], want: string | boolean): number {
   }
   i = opts.findIndex((o) => o.startsWith(w));
   if (i >= 0) return i;
-  return opts.findIndex((o) => o.length > 0 && (o.includes(w) || w.includes(o)));
+  return opts.findIndex((o) => o.length > 0 && (containsWord(o, w) || containsWord(w, o)));
 }
 
 /** Set a value so React/Vue-controlled inputs notice: use the native setter, then fire events. */
@@ -70,7 +96,7 @@ export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value
   el.dispatchEvent(new Event("blur", { bubbles: true }));
 }
 
-function setSelect(el: HTMLSelectElement, want: string | boolean): boolean {
+function setSelect(el: HTMLSelectElement, want: Want): boolean {
   const opts = Array.from(el.options);
   const i = matchOption(opts.map((o) => o.text), want);
   if (i < 0) return false;
@@ -81,10 +107,11 @@ function setSelect(el: HTMLSelectElement, want: string | boolean): boolean {
   return true;
 }
 
-function setChoice(inputs: HTMLInputElement[], options: string[], want: string | boolean): boolean {
+function setChoice(inputs: HTMLInputElement[], options: string[], want: Want): boolean {
   const i = matchOption(options, want);
-  if (i < 0 || !inputs[i]) return false;
-  if (!inputs[i].checked) inputs[i].click();
+  const target = i >= 0 ? inputs[i] : undefined;
+  if (!target) return false;
+  if (!target.checked) target.click();
   return true;
 }
 
@@ -119,39 +146,47 @@ function visibleOptions(input: HTMLElement): HTMLElement[] {
  * Searchable dropdowns (react-select on Greenhouse, Lever location autocomplete): open the menu,
  * optionally type to filter, then click the matching option.
  */
-export async function setCombobox(input: HTMLInputElement, want: string | boolean): Promise<boolean> {
+export async function setCombobox(input: HTMLInputElement, want: Want): Promise<boolean> {
   const control = (input.closest("[class*='control']") as HTMLElement | null) ?? input;
+  const waitOptions = (ms: number) =>
+    waitFor(() => {
+      const o = visibleOptions(input);
+      return o.length ? o : null;
+    }, ms);
+  const pick = async (target: HTMLElement) => {
+    target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    target.click();
+    await sleep(80);
+    return true;
+  };
+  const texts = (o: HTMLElement[]) => o.map((x) => x.textContent ?? "");
+
   input.focus();
   control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-  let opts = await waitFor(() => {
-    const o = visibleOptions(input);
-    return o.length ? o : null;
-  }, 1200);
+  const initial = await waitOptions(1200);
 
-  // Long lists (countries, schools) need a filter string.
-  if (typeof want === "string" && (!opts || opts.length > 15 || matchOption(opts.map((o) => o.textContent ?? ""), want) < 0)) {
-    setNativeValue(input, want);
+  // Short lists: every candidate can be checked against the open menu at once.
+  if (initial && initial.length <= 15) {
+    const i = matchOption(texts(initial), want);
+    if (i >= 0) return pick(initial[i]!);
+  }
+
+  // Long lists (countries, schools) or no match yet: type each string candidate to filter, in priority order.
+  for (const c of candidates(want)) {
+    if (typeof c !== "string") continue;
+    setNativeValue(input, c);
     input.focus();
     await sleep(250);
-    opts = await waitFor(() => {
-      const o = visibleOptions(input);
-      return o.length ? o : null;
-    }, 1500);
+    const filtered = await waitOptions(1500);
+    const i = filtered ? matchOption(texts(filtered), c) : -1;
+    if (i >= 0) return pick(filtered![i]!);
+    setNativeValue(input, "");
   }
-  if (!opts) return false;
 
-  const i = matchOption(opts.map((o) => o.textContent ?? ""), want);
-  const target = i >= 0 ? opts[i] : undefined;
-  if (!target) {
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    return false;
-  }
-  target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-  target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  target.click();
-  await sleep(80);
-  return true;
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  return false;
 }
 
 export async function fillFields(
@@ -187,7 +222,7 @@ export async function fillFields(
     }
 
     const v = valueFor(f.key, profile, variant);
-    if (v === null || v === "") {
+    if (v === null || candidates(v).length === 0) {
       skip(f, "no value in profile");
       continue;
     }
@@ -196,24 +231,27 @@ export async function fillFields(
     switch (f.kind) {
       case "text":
       case "textarea":
-        if (typeof v === "boolean") skip(f, "boolean value for text field");
-        else {
-          setNativeValue(els[0] as HTMLInputElement, v);
-          done = true;
+        {
+          const text = candidates(v).find((c): c is string => typeof c === "string");
+          if (text === undefined) skip(f, "boolean value for text field");
+          else {
+            setNativeValue(els[0] as HTMLInputElement, text);
+            done = true;
+          }
         }
         break;
       case "select":
         done = setSelect(els[0] as HTMLSelectElement, v);
-        if (!done) skip(f, `no option matches "${v}"`);
+        if (!done) skip(f, `no option matches "${describeWant(v)}"`);
         break;
       case "radio":
       case "checkbox":
         done = setChoice(els as HTMLInputElement[], f.options ?? [], v);
-        if (!done) skip(f, `no option matches "${v}"`);
+        if (!done) skip(f, `no option matches "${describeWant(v)}"`);
         break;
       case "combobox":
         done = await setCombobox(els[0] as HTMLInputElement, v);
-        if (!done) skip(f, `couldn't pick "${v}" from dropdown`);
+        if (!done) skip(f, `couldn't pick "${describeWant(v)}" from dropdown`);
         break;
       default:
         skip(f, `unsupported control ${f.kind}`);

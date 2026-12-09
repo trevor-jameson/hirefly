@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { scanFields } from "./fields.js";
-import { fillFields, matchOption } from "./fill.js";
+import { candidates, fillFields, matchOption, setCombobox } from "./fill.js";
 import type { FlatProfile } from "./types.js";
-
 
 describe("matchOption", () => {
   it("maps booleans to yes/no phrasing", () => {
@@ -20,6 +19,27 @@ describe("matchOption", () => {
     expect(matchOption(["Man", "Woman"], "woman")).toBe(1);
   });
   it("returns -1 when nothing fits", () => expect(matchOption(["A", "B"], "zzz")).toBe(-1));
+  it("matches whole words only, so male never matches female", () => {
+    expect(matchOption(["Female", "Decline"], "Male")).toBe(-1);
+    expect(matchOption(["Female", "Male (he/him)"], "Male")).toBe(1);
+    expect(matchOption(["Woman", "Man"], "Man")).toBe(1);
+  });
+  it("tries list candidates in priority order", () => {
+    // Greenhouse wording vs Lever/Ashby wording
+    expect(matchOption(["Male", "Female", "Decline To Self Identify"], ["Male", "Man"])).toBe(0);
+    expect(matchOption(["Woman", "Man", "Non-binary"], ["Male", "Man"])).toBe(1);
+    expect(matchOption(["Yes", "No", "Prefer not to disclose"], ["I am not a protected veteran", "No"])).toBe(1);
+    expect(matchOption(["I am not a protected veteran", "No"], ["I am not a protected veteran", "No"])).toBe(0);
+    expect(matchOption(["A", "B"], ["x", "y"])).toBe(-1);
+  });
+});
+
+describe("candidates", () => {
+  it("normalizes single values and lists, dropping blanks", () => {
+    expect(candidates("No")).toEqual(["No"]);
+    expect(candidates(["Male", " ", "Man"])).toEqual(["Male", "Man"]);
+    expect(candidates(false)).toEqual([false]);
+  });
 });
 
 const profile: FlatProfile = {
@@ -33,7 +53,13 @@ const profile: FlatProfile = {
   education: null,
   workAuth: { authorizedUS: true, requiresSponsorship: false },
   compExpectation: { nyc: null, dc: null },
-  eeo: { gender: null, race: null, hispanicLatino: null, veteran: "Prefer not to disclose", disability: null },
+  eeo: {
+    gender: ["Male", "Man"],
+    race: null,
+    hispanicLatino: null,
+    veteran: ["I am not a protected veteran", "Prefer not to disclose"],
+    disability: [], // schema forbids this; the extension must still treat it as "don't fill"
+  },
   howDidYouHear: null,
   location: "New York, NY",
   resumeFile: "r.docx",
@@ -56,6 +82,10 @@ describe("fillFields", () => {
           <label><input type="radio" name="sp" value="y">Yes</label><label><input type="radio" name="sp" value="n">No</label></fieldset>
         <fieldset><legend>Veteran status</legend>
           <label><input type="radio" name="vet" value="1">I am a veteran</label><label><input type="radio" name="vet" value="3">Prefer not to disclose</label></fieldset>
+        <fieldset><legend>Gender</legend>
+          <label><input type="radio" name="g" value="w">Woman</label><label><input type="radio" name="g" value="m">Man</label></fieldset>
+        <label for="dis">Disability status</label>
+        <select id="dis"><option value="">Select...</option><option value="n">No</option></select>
         <label for="why">Why us?</label><textarea id="why"></textarea>
         <label for="res">Resume</label><input id="res" type="file">
       </form>`;
@@ -68,12 +98,69 @@ describe("fillFields", () => {
     expect((document.getElementById("li") as HTMLInputElement).value).toBe("https://linkedin.com/in/ada");
     expect((document.getElementById("au") as HTMLSelectElement).value).toBe("1");
     expect((document.querySelector("input[name=sp][value=n]") as HTMLInputElement).checked).toBe(true);
+    // veteran: 1st candidate absent, 2nd matches
     expect((document.querySelector("input[name=vet][value='3']") as HTMLInputElement).checked).toBe(true);
+    // gender: "Male" absent (and must not match "Woman"), "Man" matches
+    expect((document.querySelector("input[name=g][value=m]") as HTMLInputElement).checked).toBe(true);
+    expect((document.querySelector("input[name=g][value=w]") as HTMLInputElement).checked).toBe(false);
+    expect((document.getElementById("dis") as HTMLSelectElement).value).toBe("");
     expect((document.getElementById("why") as HTMLTextAreaElement).value).toBe("");
     expect((document.getElementById("res") as HTMLInputElement).files?.[0]?.name).toBe("resume.docx");
 
     const reasons = Object.fromEntries(report.skipped.map((s) => [s.key, s.reason]));
     expect(reasons.github).toBe("no value in profile");
     expect(reasons.email).toBe("already filled");
+    expect(reasons.eeoDisability).toBe("no value in profile");
+  });
+
+  it("reports every candidate when none match", async () => {
+    document.body.innerHTML = `<form><label for="g">Gender</label>
+      <select id="g"><option>Select...</option><option>Female</option><option>Non-binary</option></select></form>`;
+    const report = await fillFields(scanFields(document.body, document), profile, "nyc", null);
+    expect(report.skipped.find((s) => s.key === "eeoGender")?.reason).toBe('no option matches "Male / Man"');
+    expect((document.getElementById("g") as HTMLSelectElement).selectedIndex).toBe(0);
+  });
+});
+
+describe("setCombobox", () => {
+  /** Minimal react-select stand-in: options render on mousedown and filter on input; clicking one sets data-picked. */
+  function combobox(options: string[]) {
+    document.body.innerHTML = `<div class="select__control"><input role="combobox" aria-controls="lb" id="cb"></div><div id="lb"></div>`;
+    const input = document.getElementById("cb") as HTMLInputElement;
+    const lb = document.getElementById("lb")!;
+    const render = (filter: string) =>
+      lb.replaceChildren(
+        ...options
+          .filter((o) => o.toLowerCase().includes(filter.toLowerCase()))
+          .map((o) => {
+            const d = document.createElement("div");
+            d.setAttribute("role", "option");
+            d.textContent = o;
+            d.onclick = () => input.setAttribute("data-picked", o);
+            return d;
+          }),
+      );
+    document.querySelector(".select__control")!.addEventListener("mousedown", () => render(""));
+    input.addEventListener("input", () => render(input.value));
+    return input;
+  }
+
+  it("picks the first candidate present in a short list", async () => {
+    const input = combobox(["Woman", "Man", "Decline to self-identify"]);
+    expect(await setCombobox(input, ["Male", "Man"])).toBe(true);
+    expect(input.getAttribute("data-picked")).toBe("Man");
+  });
+
+  it("types each candidate to filter long lists, in order", async () => {
+    const many = Array.from({ length: 30 }, (_, i) => `Option ${i}`).concat(["I am not a protected veteran"]);
+    const input = combobox(many);
+    expect(await setCombobox(input, ["Not listed anywhere", "I am not a protected veteran"])).toBe(true);
+    expect(input.getAttribute("data-picked")).toBe("I am not a protected veteran");
+  });
+
+  it("returns false when no candidate matches", async () => {
+    const input = combobox(["Yes", "No"]);
+    expect(await setCombobox(input, ["Maybe", "Perhaps"])).toBe(false);
+    expect(input.hasAttribute("data-picked")).toBe(false);
   });
 });
