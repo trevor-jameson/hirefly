@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Application assistant</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header>
+    <div id="svc" class="pill">service…</div>
+    <div id="job">
+      <input id="company" placeholder="Company" />
+      <input id="title" placeholder="Title" />
+      <div id="meta" class="muted"></div>
+    </div>
+    <div class="row">
+      <label class="seg"><input type="radio" name="variant" value="nyc" /> NYC resume</label>
+      <label class="seg"><input type="radio" name="variant" value="dc" /> DC resume</label>
+      <button id="rescan" class="ghost" title="Rescan page">↻</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="empty" class="muted" hidden>No application form on this tab. Open a Greenhouse, Lever, or Ashby application page.</div>
+
+    <section id="fillSec" hidden>
+      <button id="fill" class="primary">Fill standard fields</button>
+      <ul id="report"></ul>
+    </section>
+
+    <section id="qSec" hidden>
+      <div class="row between">
+        <h2>Written questions</h2>
+        <button id="draftAll">Draft all</button>
+      </div>
+      <div id="questions"></div>
+    </section>
+
+    <section id="attnSec" hidden>
+      <h2>Needs you</h2>
+      <ul id="attn"></ul>
+    </section>
+  </main>
+
+  <div id="toast" hidden></div>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

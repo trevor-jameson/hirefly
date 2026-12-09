@@ -1,0 +1,15 @@
+name: { first: Test, last: User, preferred: null, middleInitial: null }
+email: test@example.com
+phone: "555-000-0000"
+links: { linkedin: https://linkedin.com/in/test, github: null, website: null }
+currentCompany: Acme
+currentTitle: Senior Software Engineer
+yearsExperience: 8
+education: null
+workAuth: { authorizedUS: true, requiresSponsorship: false }
+compExpectation: { nyc: null, dc: null }
+eeo: { gender: null, race: null, hispanicLatino: null, veteran: null, disability: null }
+howDidYouHear: null
+variants:
+  nyc: { location: "New York, NY", resumeFile: resume_nyc/resume.md, willingToRelocate: true, relocationNote: Relocating, startDate: 4 weeks }
+  dc: { location: "Rockville, MD", resumeFile: resume_dc/resume.md, willingToRelocate: null, relocationNote: null, startDate: null }

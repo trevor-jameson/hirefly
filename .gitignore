@@ -5,7 +5,9 @@ dist/
 .env
 # personal data — never commit
 data/profile.yaml
-data/resume.*
+data/resume*
 data/stories/
 data/connections.csv
 data/companies.local.yaml
+.DS_Store
+packages/extension/dist/
