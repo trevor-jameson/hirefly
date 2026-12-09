@@ -8,7 +8,7 @@ export type FieldKey =
   | "resume" | "coverLetter"
   | "workAuth" | "sponsorship" | "relocate" | "startDate" | "salary" | "howHeard"
   | "eeoGender" | "eeoRace" | "eeoHispanic" | "eeoVeteran" | "eeoDisability"
-  | "school" | "degree" | "discipline" | "yearsExperience"
+  | "school" | "degree" | "yearsExperience"
   | "question" // free text → drafted by the answer engine
   | "unknown"; // something we can't classify: user fills it
 

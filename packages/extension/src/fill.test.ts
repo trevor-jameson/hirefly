@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { scanFields } from "./fields.js";
-import { candidates, degreeCandidates, fillFields, locationCandidates, matchOption, setCombobox } from "./fill.js";
+import { candidates, fillFields, matchOption, setCombobox } from "./fill.js";
 import type { FlatProfile } from "./types.js";
 
 describe("matchOption", () => {
@@ -31,42 +31,6 @@ describe("matchOption", () => {
     expect(matchOption(["Yes", "No", "Prefer not to disclose"], ["I am not a protected veteran", "No"])).toBe(1);
     expect(matchOption(["I am not a protected veteran", "No"], ["I am not a protected veteran", "No"])).toBe(0);
     expect(matchOption(["A", "B"], ["x", "y"])).toBe(-1);
-  });
-});
-
-describe("apostrophes", () => {
-  it("treats curly and straight apostrophes alike", () => {
-    expect(matchOption(["Associate\u2019s Degree", "Bachelor\u2019s Degree"], "Bachelor's Degree")).toBe(1);
-  });
-});
-
-describe("locationCandidates", () => {
-  it.each([
-    ["Rockville, MD", ["Rockville, Maryland, United States", "Rockville, Maryland", "Rockville, MD"]],
-    ["New York, NY", ["New York, New York, United States", "New York, New York", "New York, NY"]],
-    ["Washington, DC", ["Washington, District of Columbia, United States", "Washington, District of Columbia", "Washington, DC"]],
-    ["McLean, VA, USA", ["McLean, Virginia, United States", "McLean, Virginia", "McLean, VA, USA"]],
-    ["Rockville, Maryland", ["Rockville, Maryland, United States", "Rockville, Maryland"]],
-    ["Remote", ["Remote"]],
-  ])("%s", (loc, want) => expect(locationCandidates(loc)).toEqual(want));
-
-  it("matches Greenhouse geocoder options without picking another state's city", () => {
-    const opts = ["Rockville, Connecticut, United States", "Rockville, Maryland, United States", "Rockville Centre, New York, United States"];
-    expect(matchOption(opts, locationCandidates("Rockville, MD"))).toBe(1);
-    expect(matchOption(["New York, New York, United States", "New York Mills, Minnesota, United States"], locationCandidates("New York, NY"))).toBe(0);
-  });
-});
-
-describe("degreeCandidates", () => {
-  it("adds generic level names", () => {
-    expect(degreeCandidates("Bachelor of Arts")).toEqual(["Bachelor of Arts", "Bachelor's Degree", "Bachelor's", "Bachelors", "Bachelor"]);
-    expect(degreeCandidates("MS")).toContain("Master's Degree");
-    expect(degreeCandidates("Ph.D.")).toContain("PhD");
-    expect(degreeCandidates(null)).toBeNull();
-  });
-  it("matches Greenhouse's degree list", () => {
-    const gh = ["High School", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Master of Business Administration (M.B.A.)", "Doctor of Philosophy (Ph.D.)", "Other"];
-    expect(gh[matchOption(gh, degreeCandidates("Bachelor of Arts")!)]).toBe("Bachelor's Degree");
   });
 });
 
@@ -160,7 +124,7 @@ describe("fillFields", () => {
 
 describe("setCombobox", () => {
   /** Minimal react-select stand-in: options render on mousedown and filter on input; clicking one sets data-picked. */
-  function combobox(options: string[], { searchDelayMs = 0, staleFirst = false } = {}) {
+  function combobox(options: string[]) {
     document.body.innerHTML = `<div class="select__control"><input role="combobox" aria-controls="lb" id="cb"></div><div id="lb"></div>`;
     const input = document.getElementById("cb") as HTMLInputElement;
     const lb = document.getElementById("lb")!;
@@ -178,16 +142,7 @@ describe("setCombobox", () => {
       );
     document.querySelector(".select__control")!.addEventListener("mousedown", () => render(""));
     input.addEventListener("keydown", (e) => (e as KeyboardEvent).key === "ArrowDown" && render(input.value));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    input.addEventListener("input", () => {
-      if (!searchDelayMs) return render(input.value);
-      // Async search: optionally show stale (unfiltered) results immediately, real results after a delay.
-      if (staleFirst) render("");
-      else lb.replaceChildren();
-      clearTimeout(timer);
-      const q = input.value;
-      timer = setTimeout(() => render(q), searchDelayMs);
-    });
+    input.addEventListener("input", () => render(input.value));
     // Like react-select: blur closes the menu and clears the search text.
     input.addEventListener("blur", () => {
       lb.replaceChildren();
@@ -214,20 +169,6 @@ describe("setCombobox", () => {
     const input = combobox(countries);
     expect(await setCombobox(input, ["United States +1", "United States"])).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("United States +1");
-  });
-
-  it("waits for async search results (Greenhouse Location (City) geocoder)", async () => {
-    const cities = ["Rockville, Connecticut, United States", "Rockville, Maryland, United States", "New York, New York, United States"];
-    const input = combobox(cities, { searchDelayMs: 600 });
-    expect(await setCombobox(input, locationCandidates("Rockville, MD"))).toBe(true);
-    expect(input.getAttribute("data-picked")).toBe("Rockville, Maryland, United States");
-  });
-
-  it("ignores stale results shown while a search is loading", async () => {
-    const cities = ["Rockville, Connecticut, United States", "Aardvark, Maryland, United States", "Rockville, Maryland, United States"];
-    const input = combobox(cities, { searchDelayMs: 400, staleFirst: true });
-    expect(await setCombobox(input, ["Rockville, Maryland, United States"])).toBe(true);
-    expect(input.getAttribute("data-picked")).toBe("Rockville, Maryland, United States");
   });
 
   it("returns false when no candidate matches", async () => {
