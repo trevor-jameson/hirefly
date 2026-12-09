@@ -47,6 +47,7 @@ const RULES: Rule[] = [
   { key: "country", re: /^country( of residence)?$/, maxLen: 30 },
   { key: "school", re: /^school|university|college/, maxLen: 40 },
   { key: "degree", re: /^degree/, maxLen: 40 },
+  { key: "discipline", re: /^(discipline|major|field of study|area of study)/, maxLen: 40 },
   { key: "yearsExperience", re: /years of (professional |relevant )?(software )?experience/, maxLen: 100, kinds: ["text", "select", "combobox"] },
 ];
 
