@@ -141,7 +141,13 @@ describe("setCombobox", () => {
           }),
       );
     document.querySelector(".select__control")!.addEventListener("mousedown", () => render(""));
+    input.addEventListener("keydown", (e) => (e as KeyboardEvent).key === "ArrowDown" && render(input.value));
     input.addEventListener("input", () => render(input.value));
+    // Like react-select: blur closes the menu and clears the search text.
+    input.addEventListener("blur", () => {
+      lb.replaceChildren();
+      input.value = "";
+    });
     return input;
   }
 
@@ -156,6 +162,13 @@ describe("setCombobox", () => {
     const input = combobox(many);
     expect(await setCombobox(input, ["Not listed anywhere", "I am not a protected veteran"])).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("I am not a protected veteran");
+  });
+
+  it("selects a country from a long, dial-code-suffixed list (Greenhouse phone country)", async () => {
+    const countries = ["Afghanistan +93", "Albania +355", ...Array.from({ length: 200 }, (_, i) => `Country${i} +${i}`), "United States +1", "United States Minor Outlying Islands +1", "Uruguay +598"];
+    const input = combobox(countries);
+    expect(await setCombobox(input, ["United States +1", "United States"])).toBe(true);
+    expect(input.getAttribute("data-picked")).toBe("United States +1");
   });
 
   it("returns false when no candidate matches", async () => {

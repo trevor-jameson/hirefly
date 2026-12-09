@@ -28,7 +28,8 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): 
     case "currentCompany": return p.currentCompany;
     case "currentTitle": return p.currentTitle;
     case "location": return p.location;
-    case "country": return "United States";
+    // Phone-country pickers append dial codes ("United States +1"); address dropdowns don't.
+    case "country": return ["United States +1", "United States", "United States of America"];
     case "workAuth": return p.workAuth.authorizedUS;
     case "sponsorship": return p.workAuth.requiresSponsorship;
     case "relocate": return p.willingToRelocate;
@@ -84,8 +85,11 @@ function matchOne(options: string[], want: string | boolean): number {
   return opts.findIndex((o) => o.length > 0 && (containsWord(o, w) || containsWord(w, o)));
 }
 
-/** Set a value so React/Vue-controlled inputs notice: use the native setter, then fire events. */
-export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+/**
+ * Set a value so React/Vue-controlled inputs notice: use the native setter, then fire events.
+ * `blur: false` for combobox search boxes, where blur closes the menu and clears the text.
+ */
+export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string, opts: { blur?: boolean } = {}): void {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
   el.focus();
@@ -93,7 +97,7 @@ export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value
   else el.value = value;
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  el.dispatchEvent(new Event("blur", { bubbles: true }));
+  if (opts.blur ?? true) el.dispatchEvent(new Event("blur", { bubbles: true }));
 }
 
 function setSelect(el: HTMLSelectElement, want: Want): boolean {
@@ -176,13 +180,13 @@ export async function setCombobox(input: HTMLInputElement, want: Want): Promise<
   // Long lists (countries, schools) or no match yet: type each string candidate to filter, in priority order.
   for (const c of candidates(want)) {
     if (typeof c !== "string") continue;
-    setNativeValue(input, c);
-    input.focus();
+    setNativeValue(input, c, { blur: false });
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); // ensure menu is open
     await sleep(250);
     const filtered = await waitOptions(1500);
     const i = filtered ? matchOption(texts(filtered), c) : -1;
     if (i >= 0) return pick(filtered![i]!);
-    setNativeValue(input, "");
+    setNativeValue(input, "", { blur: false });
   }
 
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
