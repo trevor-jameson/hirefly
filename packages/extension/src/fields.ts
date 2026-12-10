@@ -37,7 +37,8 @@ const RULES: Rule[] = [
   { key: "lastName", re: /\blast name\b|family name|surname/, maxLen: 40 },
   { key: "fullName", re: /^(full |legal |your )?(full )?name$/, maxLen: 30 },
   { key: "email", re: /e-?mail/, maxLen: 40, kinds: TEXTISH },
-  { key: "phone", re: /phone|mobile/, maxLen: 40, kinds: TEXTISH },
+  // Text only: phone widgets (intl-tel-input) contain a dial-code search combobox that inherits the "Phone" label.
+  { key: "phone", re: /phone|mobile/, maxLen: 40, kinds: ["text"] },
   { key: "linkedin", re: /linkedin/, maxLen: 60, kinds: TEXTISH },
   { key: "github", re: /github/, maxLen: 60, kinds: TEXTISH },
   { key: "website", re: /website|portfolio|personal (site|url)|other (url|link)/, maxLen: 60, kinds: TEXTISH },

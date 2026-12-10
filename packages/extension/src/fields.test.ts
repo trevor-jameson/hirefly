@@ -69,3 +69,14 @@ describe("lever fixture", () => {
     expect(byLabel(f, /^LinkedIn URL$/)?.key).toBe("linkedin");
   });
 }, 60_000);
+
+describe("phone widget", () => {
+  it("classifies the tel input as phone and ignores the dial-code search combobox", () => {
+    document.body.innerHTML = `<div class="field-wrapper"><label for="phone">Phone*</label>
+      <div class="phone-input__phone"><input role="combobox" type="search" aria-label="Search" id="iti-0__search-input">
+      <input id="phone" type="tel" aria-label="Phone"></div></div>`;
+    const fields = scanFields(document.body, document);
+    const phones = fields.filter((f) => f.key === "phone");
+    expect(phones.map((f) => f.kind)).toEqual(["text"]);
+  });
+});

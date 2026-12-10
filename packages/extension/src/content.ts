@@ -1,5 +1,5 @@
 import { findById, scanFields } from "./fields.js";
-import { fillFields, setNativeValue } from "./fill.js";
+import { fillForm, setNativeValue } from "./fill.js";
 import type { BackgroundRequest, ContentRequest, JobMeta, ScanResult } from "./types.js";
 
 /** Runs in every frame of supported ATS pages. Only frames that contain an application form respond. */
@@ -76,8 +76,7 @@ chrome.runtime.onMessage.addListener((msg: ContentRequest, _sender, sendResponse
       sendResponse({ ok: true, data: scan() });
       return false;
     case "fill": {
-      const fields = scanFields(root);
-      fillFields(fields, msg.profile, msg.variant, msg.resume ? b64ToFile(msg.resume) : null, root)
+      fillForm(() => scanFields(root), msg.profile, msg.variant, msg.resume ? b64ToFile(msg.resume) : null, root)
         // React may re-render; rescan after a tick so the panel sees the final state.
         .then((report) => setTimeout(() => sendResponse({ ok: true, data: { report, scan: scan() } }), 150))
         .catch((e: Error) => sendResponse({ ok: false, error: e.message }));

@@ -37,6 +37,10 @@ pnpm db:generate                         # after editing core/src/schema.ts
 
 ## Extension conventions (learned the hard way)
 - Profile answers can be a string, a boolean, or a priority-ordered list (`Want` in `fill.ts`). `matchOption` tries tiers in order: exact, decline-equivalence, prefix, then whole-word containment ("Male" must never match "Female"). Curly apostrophes are normalized.
+- Greenhouse controls react-select's `menuIsOpen` and opens menus on **mouseup / ArrowDown keyup**, not mousedown/keydown. `setCombobox` sends full press/release pairs.
+- Never search the whole document for `[role=option]`. Greenhouse's phone dial-code picker (intl-tel-input) keeps about 244 hidden options in the page ("Isle of Man+44"). `visibleOptions` scopes to `aria-controls` (set only while a menu is open), else the select's own container.
+- `phone` classifies text inputs only, because the dial-code search combobox inherits the "Phone" label.
+- `fillForm` rescans after filling and fills newly revealed fields, such as Greenhouse's race question after Hispanic/Latino = No.
 - react-select: **never fire `blur` while typing a filter** (`setNativeValue(..., { blur: false })`). Blur closes the menu and clears the search.
 - Combobox timing is deliberately tight, because the user rejected a slow version:
   - menu open: 300 ms
@@ -46,19 +50,17 @@ pnpm db:generate                         # after editing core/src/schema.ts
   - Tests assert these limits. Don't add per-candidate network waits.
 - jsdom lacks `CSS.escape` and `DataTransfer`; they're polyfilled in `packages/extension/test/setup.ts`. The combobox mock in `fill.test.ts` models react-select blur, and remote (geocoder) mode.
 
-## Status (2026-12-09)
+## Status (2026-12-10)
 Done:
 - Phase 0: scaffold
 - Phase 2: answer engine
 - Phase 3: extension
 
-Live-tested by the user on Greenhouse:
-- Standard fields and EEO lists work.
-- The Country fix is confirmed.
-- The Location (City), Degree and Discipline fixes (`00c7ff3`) are **not yet confirmed live**.
+Live-tested by the user on Greenhouse (Oddball board, 2026-12-10):
+- Every field fills in under 2 s, including Location (City), Degree, the EEO lists and the race question revealed after Hispanic/Latino = No. See the "Extension conventions" section above.
+- Discipline wasn't on that form, so it hasn't been tested live.
 
 Open items:
-- Confirm `00c7ff3` on Greenhouse, including fill speed.
 - Lever and Ashby have not been live-tested. Ashby yes/no button questions are unsupported.
 - Phase 1 story-bank interview is paused; see `data/stories/_interview-log.md`. Drafts are thin until it's finished.
 - `data/profile.yaml` TODOs: work auth, sponsorship, salary, DC start date, howDidYouHear.

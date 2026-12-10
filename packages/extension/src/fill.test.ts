@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { scanFields } from "./fields.js";
-import { candidates, degreeCandidates, fillFields, locationCandidates, matchOption, searchQueries, setCombobox } from "./fill.js";
+import { candidates, degreeCandidates, fillFields, fillForm, locationCandidates, matchOption, searchQueries, setCombobox } from "./fill.js";
 import type { FlatProfile } from "./types.js";
 
 describe("matchOption", () => {
@@ -268,5 +268,111 @@ describe("setCombobox", () => {
     const input = combobox(["Yes", "No"]);
     expect(await setCombobox(input, ["Maybe", "Perhaps"])).toBe(false);
     expect(input.hasAttribute("data-picked")).toBe(false);
+  });
+});
+
+/**
+ * Faithful to the live Greenhouse board (verified 2026-12-10):
+ * - the app controls menuIsOpen: the menu opens on mouseup / ArrowDown keyup (or typing), never on
+ *   mousedown/keydown alone;
+ * - aria-controls is set only while the menu is open, and the menu renders inside .select__container;
+ * - the page also holds the phone dial-code picker's ~244 role=option nodes ("Isle of Man+44", "Norway+47").
+ */
+describe("setCombobox on a Greenhouse-shaped page", () => {
+  const DIAL_CODES = ["Afghanistan+93", "Isle of Man+44", "Norway+47", "Norfolk Island+672", ...Array.from({ length: 240 }, (_, i) => `Country${i}+${i}`)];
+
+  function ghSelect(options: string[], { remote = false, searchDelayMs = 0 } = {}) {
+    document.body.innerHTML = `
+      <div class="phone-input__phone"><input role="combobox" type="search" aria-label="Search">
+        <ul class="iti__country-list">${DIAL_CODES.map((c) => `<li role="option">${c}</li>`).join("")}</ul></div>
+      <div class="select__container"><div class="select-shell remix-css-b62m3t-container"><div class="wrap">
+        <div class="select__control"><input role="combobox" id="cb" aria-expanded="false"></div>
+      </div></div></div>`;
+    const input = document.getElementById("cb") as HTMLInputElement;
+    const shell = document.querySelector(".select-shell")!;
+    let menu: HTMLElement | null = null;
+    const render = (filter: string) => {
+      if (!menu) {
+        menu = document.createElement("div");
+        menu.className = "select__menu";
+        menu.id = "react-select-cb-listbox";
+        shell.appendChild(menu);
+        input.setAttribute("aria-controls", menu.id);
+        input.setAttribute("aria-expanded", "true");
+      }
+      const shown = remote && !filter ? [] : options.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
+      menu.replaceChildren(
+        ...shown.map((o) => {
+          const d = document.createElement("div");
+          d.setAttribute("role", "option");
+          d.textContent = o;
+          d.onclick = () => input.setAttribute("data-picked", o);
+          return d;
+        }),
+      );
+    };
+    const wrap = document.querySelector(".wrap")!;
+    wrap.addEventListener("mouseup", () => render(input.value));
+    wrap.addEventListener("keyup", (e) => (e as KeyboardEvent).key === "ArrowDown" && render(input.value));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      const q = input.value;
+      if (!searchDelayMs) render(q);
+      else timer = setTimeout(() => render(q), searchDelayMs);
+    });
+    return input;
+  }
+
+  it("never matches the phone picker's hidden dial codes (Gender ended up as typed 'Man' → Isle of Man)", async () => {
+    const input = ghSelect(["Male", "Female", "Decline To Self Identify"]);
+    expect(await setCombobox(input, ["Male", "Man"])).toBe(true);
+    expect(input.getAttribute("data-picked")).toBe("Male");
+    expect(input.value).toBe("");
+  });
+
+  it("picks No for Hispanic/Latino instead of Norway+47", async () => {
+    const input = ghSelect(["Yes", "No", "Decline To Self Identify"]);
+    expect(await setCombobox(input, "No")).toBe(true);
+    expect(input.getAttribute("data-picked")).toBe("No");
+  });
+
+  it("picks Bachelor's Degree from the short degree list without typing", async () => {
+    const degrees = ["Associate's Degree", "Bachelor's Degree", "Doctor of Medicine (M.D.)", "Doctor of Philosophy (Ph.D.)", "Engineer's Degree", "High School", "Juris Doctor (J.D.)", "Master of Business Administration (M.B.A.)", "Master's Degree", "Other"];
+    const input = ghSelect(degrees);
+    expect(await setCombobox(input, degreeCandidates("Bachelor of Arts")!)).toBe(true);
+    expect(input.getAttribute("data-picked")).toBe("Bachelor's Degree");
+  });
+
+  it("treats Location (City) as a remote search despite the dial-code options elsewhere", async () => {
+    const input = ghSelect(["Rockville, Connecticut, United States", "Rockville, Maryland, United States"], { remote: true, searchDelayMs: 400 });
+    let searches = 0;
+    input.addEventListener("input", () => input.value && searches++);
+    expect(await setCombobox(input, locationCandidates("Rockville, MD"))).toBe(true);
+    expect(input.getAttribute("data-picked")).toBe("Rockville, Maryland, United States");
+    expect(searches).toBe(1);
+  });
+});
+
+describe("fillForm", () => {
+  it("fills fields revealed by an earlier answer (race appears after Hispanic/Latino = No)", async () => {
+    document.body.innerHTML = `<form>
+      <label for="hl">Are you Hispanic/Latino?</label>
+      <select id="hl"><option value="">Select...</option><option value="y">Yes</option><option value="n">No</option></select></form>`;
+    document.getElementById("hl")!.addEventListener("change", (e) => {
+      if ((e.target as HTMLSelectElement).value !== "n" || document.getElementById("race")) return;
+      setTimeout(() => {
+        document.querySelector("form")!.insertAdjacentHTML(
+          "beforeend",
+          `<label for="race">Please identify your race</label>
+           <select id="race"><option value="">Select...</option><option value="a">Asian</option><option value="w">White</option></select>`,
+        );
+      }, 20);
+    });
+    const p = { ...profile, eeo: { ...profile.eeo, hispanicLatino: "No", race: "White" } };
+    const report = await fillForm(() => scanFields(document.body, document), p, "nyc", null);
+    expect((document.getElementById("hl") as HTMLSelectElement).value).toBe("n");
+    expect((document.getElementById("race") as HTMLSelectElement).value).toBe("w");
+    expect(report.filled.map((f) => f.key)).toEqual(["eeoHispanic", "eeoRace"]);
   });
 });

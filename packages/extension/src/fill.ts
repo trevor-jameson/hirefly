@@ -179,11 +179,22 @@ async function waitFor<T>(fn: () => T | null | undefined, timeoutMs = 1500, step
   return null;
 }
 
+/**
+ * Options belonging to this combobox only. Never search the whole document: Greenhouse's phone
+ * dial-code picker keeps ~244 hidden role=option nodes in the page ("Isle of Man+44", "Norway+47"),
+ * which used to win matches for unrelated fields. react-select sets aria-controls only while its
+ * menu is open, so until then fall back to the select's own container.
+ */
 function visibleOptions(input: HTMLElement): HTMLElement[] {
   const doc = input.ownerDocument;
   const lbId = input.getAttribute("aria-controls") || input.getAttribute("aria-owns");
-  const scope: ParentNode = (lbId && doc.getElementById(lbId)) || doc;
-  return Array.from(scope.querySelectorAll<HTMLElement>("[role='option'], .select__option"));
+  const scope: ParentNode | null =
+    (lbId && doc.getElementById(lbId)) || input.closest(".select__container, .select-shell, [class*='-container']");
+  if (!scope) return [];
+  return Array.from(scope.querySelectorAll<HTMLElement>("[role='option'], .select__option")).filter(
+    // checkVisibility is Chrome-only (absent in jsdom); there it also catches display:none ancestors.
+    (o) => !o.closest("[hidden], [aria-hidden='true']") && (o.checkVisibility?.() ?? true),
+  );
 }
 
 /**
@@ -219,9 +230,15 @@ export async function setCombobox(input: HTMLInputElement, want: Want): Promise<
     return false;
   };
 
+  // Greenhouse controls menuIsOpen itself and opens on mouseup/keyup, not react-select's own
+  // mousedown/keydown, so send full press/release pairs (verified on a live board, 2026-12-10).
   input.focus();
-  control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-  input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  control.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }));
+  if (!visibleOptions(input).length) {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 40, bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowDown", keyCode: 40, bubbles: true }));
+  }
   const initial =
     (await waitFor(() => {
       const o = visibleOptions(input);
@@ -324,6 +341,35 @@ export async function fillFields(
         skip(f, `unsupported control ${f.kind}`);
     }
     if (done) ok(f);
+  }
+  return report;
+}
+
+/** Time for React to render fields revealed by an answer (Greenhouse shows "race" after Hispanic = No). */
+export const FOLLOW_UP_WAIT_MS = 150;
+
+/**
+ * Fill, then rescan for fields that appeared because of an answer and fill those too.
+ * A field counts as new by its stamped id, so nothing is filled twice. Bounded passes.
+ */
+export async function fillForm(
+  scan: () => ScannedField[],
+  profile: FlatProfile,
+  variant: "nyc" | "dc",
+  resume: File | null,
+  root: ParentNode = document,
+  maxPasses = 3,
+): Promise<FillReport> {
+  const report: FillReport = { filled: [], skipped: [] };
+  const seen = new Set<string>();
+  for (let pass = 0; pass < maxPasses; pass++) {
+    if (pass > 0) await sleep(FOLLOW_UP_WAIT_MS);
+    const fresh = scan().filter((f) => !seen.has(f.id));
+    if (!fresh.length) break;
+    fresh.forEach((f) => seen.add(f.id));
+    const r = await fillFields(fresh, profile, variant, resume, root);
+    report.filled.push(...r.filled);
+    report.skipped.push(...r.skipped);
   }
   return report;
 }
