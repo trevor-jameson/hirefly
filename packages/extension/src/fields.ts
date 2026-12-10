@@ -147,15 +147,34 @@ function isRequired(el: Control, doc: Document): boolean {
   return /[*✱]/.test(rawLabel) || !!box?.querySelector(".required, [class*='required'], abbr[title='required']");
 }
 
-function isHidden(el: Element): boolean {
-  if (el.closest("[hidden], [aria-hidden='true']")) return true;
+/** intl-tel-input's dial-code search box: an internal widget part, never a form question. */
+const WIDGET_INTERNALS = ".iti__dropdown-content, .iti__country-container";
+
+function isHidden(el: Element, kind: ControlKind): boolean {
+  if (el.closest(`[hidden], [aria-hidden='true'], ${WIDGET_INTERNALS}`)) return true;
   const s = el.ownerDocument.defaultView?.getComputedStyle(el as HTMLElement);
-  return s?.display === "none" || s?.visibility === "hidden";
+  if (s?.display === "none" || s?.visibility === "hidden") return true;
+  // Also catch display:none ancestors (Chrome only; absent in jsdom). Not for radios/checkboxes,
+  // which custom-styled forms often hide behind their labels while still being the real control.
+  return (kind === "text" || kind === "textarea" || kind === "combobox") && (el as HTMLElement).checkVisibility?.() === false;
 }
+
+/**
+ * The whole react-select widget (control + menu) around a combobox input. Not a generic
+ * "[class*=container]": react-select's inner "input-container"/"value-container" would match first.
+ * Structure: container > control > value-container > (single-value, input-container > input).
+ */
+export function comboRoot(input: Element): Element | null {
+  return input.closest(".select__container, .select-shell") ?? input.closest("[class*='control']")?.parentElement ?? null;
+}
+
+/** Selected-value display of a react-select-style combobox; its input only holds search text. */
+const COMBO_VALUE = ".select__single-value, .select__multi-value, [class*='singleValue'], [class*='multiValue']";
 
 function isFilled(el: Control): boolean {
   if (el instanceof HTMLInputElement && el.type === "file") return (el.files?.length ?? 0) > 0;
   if (el instanceof HTMLSelectElement) return el.selectedIndex > 0 || (el.value !== "" && el.options[0]?.value !== el.value);
+  if (el.getAttribute("role") === "combobox" && comboRoot(el)?.querySelector(COMBO_VALUE)?.textContent?.trim()) return true;
   return el.value.trim() !== "";
 }
 
@@ -185,7 +204,7 @@ export function scanFields(root: ParentNode, doc: Document = document): ScannedF
     const kind = kindOf(el);
     if (!kind) continue;
     // File inputs are routinely visually hidden behind "Attach" buttons; keep them.
-    if (kind !== "file" && isHidden(el)) continue;
+    if (kind !== "file" && isHidden(el, kind)) continue;
 
     if (kind === "radio" || kind === "checkbox") {
       const name = el.getAttribute("name");

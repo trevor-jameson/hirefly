@@ -70,13 +70,26 @@ describe("lever fixture", () => {
   });
 }, 60_000);
 
-describe("phone widget", () => {
-  it("classifies the tel input as phone and ignores the dial-code search combobox", () => {
+describe("Greenhouse widgets (markup from the live board, 2026-12-10)", () => {
+  it("scans the phone as one text field and skips intl-tel-input's dial-code search box", () => {
     document.body.innerHTML = `<div class="field-wrapper"><label for="phone">Phone*</label>
-      <div class="phone-input__phone"><input role="combobox" type="search" aria-label="Search" id="iti-0__search-input">
-      <input id="phone" type="tel" aria-label="Phone"></div></div>`;
+      <div class="phone-input__phone"><div class="iti iti--allow-dropdown"><div class="iti__country-container">
+        <div class="iti__dropdown-content iti__hide"><div class="iti__search-input-wrapper">
+          <input role="combobox" type="search" aria-label="Search" id="iti-0__search-input" class="iti__search-input"></div></div></div>
+      <input id="phone" type="tel" aria-label="Phone"></div></div></div>`;
     const fields = scanFields(document.body, document);
-    const phones = fields.filter((f) => f.key === "phone");
-    expect(phones.map((f) => f.kind)).toEqual(["text"]);
+    expect(fields.map((f) => [f.key, f.kind])).toEqual([["phone", "text"]]);
+  });
+
+  it("treats a react-select with a selected value as filled (its input only holds search text)", () => {
+    const select = (id: string, label: string, value: string | null) => `
+      <div class="select__container"><label id="${id}-label" for="${id}">${label}*</label>
+        <div class="select-shell remix-css-b62m3t-container"><div class="select__control"><div class="select__value-container">
+          ${value ? `<div class="select__single-value">${value}</div>` : `<div class="select__placeholder">Select...</div>`}
+          <div class="select__input-container remix-css-19bb58m"><input role="combobox" id="${id}" aria-labelledby="${id}-label" aria-required="true" value=""></div>
+        </div></div></div></div>`;
+    document.body.innerHTML = select("country", "Country", "+1") + select("candidate-location", "Location (City)", "Rockville, Maryland, United States") + select("gender", "Gender", null);
+    const filled = Object.fromEntries(scanFields(document.body, document).map((f) => [f.key, f.filled]));
+    expect(filled).toEqual({ country: true, location: true, eeoGender: false });
   });
 });

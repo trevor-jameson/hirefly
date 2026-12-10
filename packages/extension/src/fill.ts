@@ -1,4 +1,4 @@
-import { findById } from "./fields.js";
+import { comboRoot, findById } from "./fields.js";
 import type { FieldKey, FillReport, FlatProfile, ScannedField } from "./types.js";
 
 /** A profile answer. A list means "acceptable answers in priority order"; the first one a form offers wins. */
@@ -188,8 +188,7 @@ async function waitFor<T>(fn: () => T | null | undefined, timeoutMs = 1500, step
 function visibleOptions(input: HTMLElement): HTMLElement[] {
   const doc = input.ownerDocument;
   const lbId = input.getAttribute("aria-controls") || input.getAttribute("aria-owns");
-  const scope: ParentNode | null =
-    (lbId && doc.getElementById(lbId)) || input.closest(".select__container, .select-shell, [class*='-container']");
+  const scope: ParentNode | null = (lbId && doc.getElementById(lbId)) || comboRoot(input);
   if (!scope) return [];
   return Array.from(scope.querySelectorAll<HTMLElement>("[role='option'], .select__option")).filter(
     // checkVisibility is Chrome-only (absent in jsdom); there it also catches display:none ancestors.

@@ -286,7 +286,7 @@ describe("setCombobox on a Greenhouse-shaped page", () => {
       <div class="phone-input__phone"><input role="combobox" type="search" aria-label="Search">
         <ul class="iti__country-list">${DIAL_CODES.map((c) => `<li role="option">${c}</li>`).join("")}</ul></div>
       <div class="select__container"><div class="select-shell remix-css-b62m3t-container"><div class="wrap">
-        <div class="select__control"><input role="combobox" id="cb" aria-expanded="false"></div>
+        <div class="select__control"><div class="select__value-container"><div class="select__input-container remix-css-19bb58m"><input role="combobox" id="cb" aria-expanded="false"></div></div></div>
       </div></div></div>`;
     const input = document.getElementById("cb") as HTMLInputElement;
     const shell = document.querySelector(".select-shell")!;
