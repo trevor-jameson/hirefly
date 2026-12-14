@@ -2,14 +2,15 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { greenhouse, lever, type AtsAdapter } from "./adapters/index.js";
 import { classify, scanFields } from "./fields.js";
 import type { ScannedField } from "./types.js";
 
 
 const FIX = path.resolve(process.cwd(), "packages/extension/test/fixtures");
-function scanFixture(name: string): ScannedField[] {
+function scanFixture(name: string, adapter: AtsAdapter): ScannedField[] {
   document.documentElement.innerHTML = fs.readFileSync(path.join(FIX, `${name}.html`), "utf8");
-  return scanFields(document.body, document);
+  return scanFields(document.body, document, adapter);
 }
 const byLabel = (fs: ScannedField[], re: RegExp) => fs.find((f) => re.test(f.label));
 
@@ -36,7 +37,7 @@ describe("classify", () => {
 });
 
 describe("greenhouse fixture (job-boards, react)", () => {
-  const f = scanFixture("greenhouse");
+  const f = scanFixture("greenhouse", greenhouse);
   it("finds standard fields", () => {
     for (const k of ["firstName", "lastName", "email", "phone", "resume", "linkedin", "website", "country"] as const)
       expect(f.some((x) => x.key === k), k).toBe(true);
@@ -53,7 +54,7 @@ describe("greenhouse fixture (job-boards, react)", () => {
 });
 
 describe("lever fixture", () => {
-  const f = scanFixture("lever");
+  const f = scanFixture("lever", lever);
   it("extracts clean labels from .application-label", () => {
     expect(byLabel(f, /^Full name$/)).toMatchObject({ key: "fullName", required: true });
     expect(byLabel(f, /^Current location$/)?.key).toBe("location");
@@ -77,7 +78,7 @@ describe("Greenhouse widgets (markup from the live board, 2026-12-10)", () => {
         <div class="iti__dropdown-content iti__hide"><div class="iti__search-input-wrapper">
           <input role="combobox" type="search" aria-label="Search" id="iti-0__search-input" class="iti__search-input"></div></div></div>
       <input id="phone" type="tel" aria-label="Phone"></div></div></div>`;
-    const fields = scanFields(document.body, document);
+    const fields = scanFields(document.body, document, greenhouse);
     expect(fields.map((f) => [f.key, f.kind])).toEqual([["phone", "text"]]);
   });
 
@@ -89,7 +90,33 @@ describe("Greenhouse widgets (markup from the live board, 2026-12-10)", () => {
           <div class="select__input-container remix-css-19bb58m"><input role="combobox" id="${id}" aria-labelledby="${id}-label" aria-required="true" value=""></div>
         </div></div></div></div>`;
     document.body.innerHTML = select("country", "Country", "+1") + select("candidate-location", "Location (City)", "Rockville, Maryland, United States") + select("gender", "Gender", null);
-    const filled = Object.fromEntries(scanFields(document.body, document).map((f) => [f.key, f.filled]));
+    const filled = Object.fromEntries(scanFields(document.body, document, greenhouse).map((f) => [f.key, f.filled]));
     expect(filled).toEqual({ country: true, location: true, eeoGender: false });
+  });
+});
+
+describe("greenhouse hydrated fixture (Oddball, captured live 2026-12-10)", () => {
+  // Baseline for the per-ATS adapter refactor: scan output must not change.
+  it("scans every question with the expected key, kind and required flag", () => {
+    const rows = scanFixture("greenhouse-hydrated-oddball", greenhouse).map((f) => `${f.key} | ${f.kind} | ${f.required ? "req" : "opt"} | ${f.label}`);
+    expect(rows).toMatchInlineSnapshot(`
+      [
+        "firstName | text | req | First Name",
+        "lastName | text | req | Last Name",
+        "preferredName | text | opt | Preferred First Name",
+        "email | text | req | Email",
+        "country | combobox | req | Country",
+        "phone | text | req | Phone",
+        "location | combobox | req | Location (City)",
+        "resume | file | req | Attach",
+        "coverLetter | file | opt | Attach",
+        "degree | combobox | opt | Degree",
+        "linkedin | text | opt | LinkedIn Profile",
+        "website | text | opt | Website",
+        "eeoGender | combobox | opt | Gender",
+        "eeoHispanic | combobox | opt | Are you Hispanic/Latino?",
+        "eeoVeteran | combobox | opt | Veteran Status",
+      ]
+    `);
   });
 });

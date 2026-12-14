@@ -1,18 +1,13 @@
-import { comboRoot, findById } from "./fields.js";
+import { adapterFor, driverFor, type AtsAdapter } from "./adapters/index.js";
+import { setNativeValue, sleep } from "./dom.js";
+import { findById } from "./fields.js";
+import { candidates, describeWant, matchOption, type Want } from "./match.js";
 import type { FieldKey, FillReport, FlatProfile, ScannedField } from "./types.js";
 
-/** A profile answer. A list means "acceptable answers in priority order"; the first one a form offers wins. */
-export type Want = string | boolean | string[];
+export { candidates, describeWant, matchOption, type Want } from "./match.js";
+export { setNativeValue } from "./dom.js";
+
 type Value = Want | null;
-
-/** Candidates in priority order. Empty/blank entries are dropped. */
-export function candidates(want: Want): (string | boolean)[] {
-  return (Array.isArray(want) ? want : [want]).filter((w) => typeof w === "boolean" || w.trim() !== "");
-}
-
-export function describeWant(want: Want): string {
-  return candidates(want).map(String).join(" / ");
-}
 
 const US_STATES: Record<string, string> = {
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut",
@@ -87,59 +82,6 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): 
   }
 }
 
-const DECLINE = /decline|prefer not|don.?t wish|do not wish|not to (answer|disclose|say)/i;
-
-// Curly quotes/apostrophes are common in ATS option labels ("Bachelor’s Degree").
-const norm = (s: string) => s.toLowerCase().replace(/[\u2018\u2019\u02bc`]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, " ").trim();
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** Whole-word containment, so "male" doesn't match "female". */
-const containsWord = (hay: string, needle: string) => new RegExp(`(^|[^a-z0-9])${escapeRe(needle)}($|[^a-z0-9])`).test(hay);
-
-/**
- * Pick the option best matching the desired value. Booleans map to yes/no options.
- * For a list, candidates are tried in order and the first that matches any option wins.
- */
-export function matchOption(options: string[], want: Want): number {
-  for (const c of candidates(want)) {
-    const i = matchOne(options, c);
-    if (i >= 0) return i;
-  }
-  return -1;
-}
-
-function matchOne(options: string[], want: string | boolean): number {
-  const opts = options.map(norm);
-  if (typeof want === "boolean") {
-    const re = want ? /^(yes|i am|i do|i will|true)\b/ : /^(no|i am not|i do not|i don.?t|i will not|false)\b/;
-    return opts.findIndex((o) => re.test(o));
-  }
-  const w = norm(want);
-  let i = opts.findIndex((o) => o === w);
-  if (i >= 0) return i;
-  if (DECLINE.test(w)) {
-    i = opts.findIndex((o) => DECLINE.test(o));
-    if (i >= 0) return i;
-  }
-  i = opts.findIndex((o) => o.startsWith(w));
-  if (i >= 0) return i;
-  return opts.findIndex((o) => o.length > 0 && (containsWord(o, w) || containsWord(w, o)));
-}
-
-/**
- * Set a value so React/Vue-controlled inputs notice: use the native setter, then fire events.
- * `blur: false` for combobox search boxes, where blur closes the menu and clears the text.
- */
-export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string, opts: { blur?: boolean } = {}): void {
-  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-  el.focus();
-  if (setter) setter.call(el, value);
-  else el.value = value;
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  if (opts.blur ?? true) el.dispatchEvent(new Event("blur", { bubbles: true }));
-}
-
 function setSelect(el: HTMLSelectElement, want: Want): boolean {
   const opts = Array.from(el.options);
   const i = matchOption(opts.map((o) => o.text), want);
@@ -167,117 +109,13 @@ export function attachFile(input: HTMLInputElement, file: File): void {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function waitFor<T>(fn: () => T | null | undefined, timeoutMs = 1500, stepMs = 50): Promise<T | null> {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    const v = fn();
-    if (v) return v;
-    await sleep(stepMs);
-  }
-  return null;
-}
-
-/**
- * Options belonging to this combobox only. Never search the whole document: Greenhouse's phone
- * dial-code picker keeps ~244 hidden role=option nodes in the page ("Isle of Man+44", "Norway+47"),
- * which used to win matches for unrelated fields. react-select sets aria-controls only while its
- * menu is open, so until then fall back to the select's own container.
- */
-function visibleOptions(input: HTMLElement): HTMLElement[] {
-  const doc = input.ownerDocument;
-  const lbId = input.getAttribute("aria-controls") || input.getAttribute("aria-owns");
-  const scope: ParentNode | null = (lbId && doc.getElementById(lbId)) || comboRoot(input);
-  if (!scope) return [];
-  return Array.from(scope.querySelectorAll<HTMLElement>("[role='option'], .select__option")).filter(
-    // checkVisibility is Chrome-only (absent in jsdom); there it also catches display:none ancestors.
-    (o) => !o.closest("[hidden], [aria-hidden='true']") && (o.checkVisibility?.() ?? true),
-  );
-}
-
-/**
- * Searchable dropdowns (react-select on Greenhouse, Lever location autocomplete): open the menu,
- * optionally type to filter, then click the matching option.
- */
-/** Menu open: local lists render within a frame or two. */
-export const OPEN_TIMEOUT_MS = 300;
-/** After typing into a local (already-loaded) list: filtering is synchronous. */
-export const LOCAL_SEARCH_TIMEOUT_MS = 300;
-/** After typing into a remote search (e.g. Greenhouse's city geocoder): wait for the network. */
-export const REMOTE_SEARCH_TIMEOUT_MS = 3000;
-
-/** Queries to type, broadest (shortest) first: "United States" surfaces both "United States" and
- * "United States +1". Each result set is matched against all candidates in priority order. */
-export function searchQueries(want: Want): string[] {
-  const strs = candidates(want).filter((c): c is string => typeof c === "string");
-  return [...new Set(strs)].sort((a, b) => a.length - b.length);
-}
-
-export async function setCombobox(input: HTMLInputElement, want: Want): Promise<boolean> {
-  const control = (input.closest("[class*='control']") as HTMLElement | null) ?? input;
-  const texts = (o: HTMLElement[]) => o.map((x) => x.textContent ?? "");
-  const pick = async (target: HTMLElement) => {
-    target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-    target.click();
-    await sleep(80);
-    return true;
-  };
-  const close = () => {
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    return false;
-  };
-
-  // Greenhouse controls menuIsOpen itself and opens on mouseup/keyup, not react-select's own
-  // mousedown/keydown, so send full press/release pairs (verified on a live board, 2026-12-10).
-  input.focus();
-  control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
-  control.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }));
-  if (!visibleOptions(input).length) {
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 40, bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowDown", keyCode: 40, bubbles: true }));
-  }
-  const initial =
-    (await waitFor(() => {
-      const o = visibleOptions(input);
-      return o.length ? o : null;
-    }, OPEN_TIMEOUT_MS)) ?? [];
-
-  // Short local list: everything is visible, so this is the whole answer. No typing, no waiting.
-  if (initial.length > 0 && initial.length <= 15) {
-    const i = matchOption(texts(initial), want);
-    return i >= 0 ? pick(initial[i]!) : close();
-  }
-
-  // Long local list (countries, schools): filtering is instant, so try each query for 300ms.
-  // Remote search (menu empty until you type, e.g. a city geocoder): one query, the top-priority
-  // candidate (the site's own wording, e.g. "Rockville, Maryland, United States", works whether the
-  // backend is a geocoder or a plain substring filter), with the long network timeout.
-  // Either way, results are matched against all candidates.
-  const remote = initial.length === 0;
-  const firstString = candidates(want).find((c): c is string => typeof c === "string");
-  const queries = remote ? (firstString ? [firstString] : []) : searchQueries(want);
-  for (const q of queries) {
-    setNativeValue(input, q, { blur: false });
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); // ensure menu is open
-    const hit = await waitFor(() => {
-      const opts = visibleOptions(input);
-      const i = matchOption(texts(opts), want);
-      return i >= 0 ? opts[i] : null;
-    }, remote ? REMOTE_SEARCH_TIMEOUT_MS : LOCAL_SEARCH_TIMEOUT_MS);
-    if (hit) return pick(hit);
-  }
-  setNativeValue(input, "", { blur: false });
-  return close();
-}
-
 export async function fillFields(
   fields: ScannedField[],
   profile: FlatProfile,
   variant: "nyc" | "dc",
   resume: File | null,
   root: ParentNode = document,
+  a: AtsAdapter = adapterFor(globalThis.location?.hostname ?? ""),
 ): Promise<FillReport> {
   const report: FillReport = { filled: [], skipped: [] };
   const skip = (f: ScannedField, reason: string) => report.skipped.push({ id: f.id, key: f.key, label: f.label, reason });
@@ -333,7 +171,7 @@ export async function fillFields(
         if (!done) skip(f, `no option matches "${describeWant(v)}"`);
         break;
       case "combobox":
-        done = await setCombobox(els[0] as HTMLInputElement, v);
+        done = await driverFor(a, els[0]!).fill(els[0]!, v);
         if (!done) skip(f, `couldn't pick "${describeWant(v)}" from dropdown`);
         break;
       default:
@@ -357,6 +195,7 @@ export async function fillForm(
   variant: "nyc" | "dc",
   resume: File | null,
   root: ParentNode = document,
+  a: AtsAdapter = adapterFor(globalThis.location?.hostname ?? ""),
   maxPasses = 3,
 ): Promise<FillReport> {
   const report: FillReport = { filled: [], skipped: [] };
@@ -366,7 +205,7 @@ export async function fillForm(
     const fresh = scan().filter((f) => !seen.has(f.id));
     if (!fresh.length) break;
     fresh.forEach((f) => seen.add(f.id));
-    const r = await fillFields(fresh, profile, variant, resume, root);
+    const r = await fillFields(fresh, profile, variant, resume, root, a);
     report.filled.push(...r.filled);
     report.skipped.push(...r.skipped);
   }

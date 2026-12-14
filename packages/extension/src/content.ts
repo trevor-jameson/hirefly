@@ -1,8 +1,12 @@
+import { adapterFor } from "./adapters/index.js";
 import { findById, scanFields } from "./fields.js";
 import { fillForm, setNativeValue } from "./fill.js";
 import type { BackgroundRequest, ContentRequest, JobMeta, ScanResult } from "./types.js";
 
 /** Runs in every frame of supported ATS pages. Only frames that contain an application form respond. */
+
+/** Per-ATS widget behavior for this frame (Greenhouse embeds run in a greenhouse.io frame). */
+const adapter = adapterFor(location.hostname);
 
 function formRoot(): HTMLElement | null {
   const forms = Array.from(document.querySelectorAll("form"));
@@ -55,7 +59,7 @@ function b64ToFile(r: { name: string; mime: string; base64: string }): File {
 function scan(): ScanResult | null {
   const root = formRoot();
   if (!root) return null;
-  return { url: location.href, fields: scanFields(root), pageMeta: pageMeta() };
+  return { url: location.href, fields: scanFields(root, document, adapter), pageMeta: pageMeta() };
 }
 
 chrome.runtime.onMessage.addListener((msg: ContentRequest, _sender, sendResponse) => {
@@ -76,7 +80,7 @@ chrome.runtime.onMessage.addListener((msg: ContentRequest, _sender, sendResponse
       sendResponse({ ok: true, data: scan() });
       return false;
     case "fill": {
-      fillForm(() => scanFields(root), msg.profile, msg.variant, msg.resume ? b64ToFile(msg.resume) : null, root)
+      fillForm(() => scanFields(root, document, adapter), msg.profile, msg.variant, msg.resume ? b64ToFile(msg.resume) : null, root, adapter)
         // React may re-render; rescan after a tick so the panel sees the final state.
         .then((report) => setTimeout(() => sendResponse({ ok: true, data: { report, scan: scan() } }), 150))
         .catch((e: Error) => sendResponse({ ok: false, error: e.message }));

@@ -1,3 +1,4 @@
+import { adapterFor, driverFor, type AtsAdapter } from "./adapters/index.js";
 import type { ControlKind, FieldKey, ScannedField } from "./types.js";
 
 /**
@@ -83,26 +84,11 @@ function kindOf(el: Control): ControlKind | null {
   return null; // hidden, submit, button, date pickers, etc.
 }
 
-const CONTAINERS = [
-  ".application-question", // lever
-  ".field-wrapper", ".field", ".select__container", ".text-input-wrapper", // greenhouse (new + legacy)
-  "[class*='fieldEntry']", ".ashby-application-form-field-entry", // ashby
-  "fieldset",
-].join(",");
-
-const SPECIFIC_LABELS = ".application-label, .ashby-application-form-question-title, [class*='questionTitle']";
-
-const CONTAINER_LABELS = [
-  ".application-label", ".text", // lever
-  "legend", "label", // generic / greenhouse
-  ".ashby-application-form-question-title", "[class*='questionTitle']", // ashby
-].join(",");
-
 function text(el: Element | null | undefined): string {
   return el ? cleanLabel(el.textContent ?? "") : "";
 }
 
-export function labelFor(el: Control, doc: Document): string {
+export function labelFor(el: Control, doc: Document, a: AtsAdapter): string {
   const by = el.getAttribute("aria-labelledby");
   if (by) {
     const t = by.split(/\s+/).map((id) => text(doc.getElementById(id))).join(" ").trim();
@@ -113,7 +99,7 @@ export function labelFor(el: Control, doc: Document): string {
     if (l && text(l)) return text(l);
   }
   // ATS-specific question titles are cleaner than a wrapping <label> (Lever wraps input + helper text).
-  const specific = el.closest(CONTAINERS)?.querySelector(SPECIFIC_LABELS);
+  const specific = a.specificLabels ? el.closest(a.containers)?.querySelector(a.specificLabels) : null;
   if (specific && text(specific)) return text(specific);
   // Radios/checkboxes: the group question lives on the container, not the option label.
   const isOption = el instanceof HTMLInputElement && (el.type === "radio" || el.type === "checkbox");
@@ -121,9 +107,9 @@ export function labelFor(el: Control, doc: Document): string {
     const wrap = el.closest("label");
     if (wrap && text(wrap)) return text(wrap);
   }
-  const box = el.closest(CONTAINERS);
+  const box = el.closest(a.containers);
   if (box) {
-    const l = box.querySelector(CONTAINER_LABELS);
+    const l = box.querySelector(a.containerLabels);
     if (l && text(l)) return text(l);
   }
   return cleanLabel(el.getAttribute("aria-label") ?? el.getAttribute("placeholder") ?? el.getAttribute("name") ?? "");
@@ -137,21 +123,18 @@ function optionLabel(el: HTMLInputElement, doc: Document): string {
   return text(el.closest("label")) || el.value;
 }
 
-function isRequired(el: Control, doc: Document): boolean {
+function isRequired(el: Control, doc: Document, a: AtsAdapter): boolean {
   if (el.required || el.getAttribute("aria-required") === "true") return true;
-  const box = el.closest(CONTAINERS);
+  const box = el.closest(a.containers);
   const rawLabel =
     (el.id && doc.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent) ||
-    box?.querySelector(CONTAINER_LABELS)?.textContent ||
+    box?.querySelector(a.containerLabels)?.textContent ||
     "";
   return /[*✱]/.test(rawLabel) || !!box?.querySelector(".required, [class*='required'], abbr[title='required']");
 }
 
-/** intl-tel-input's dial-code search box: an internal widget part, never a form question. */
-const WIDGET_INTERNALS = ".iti__dropdown-content, .iti__country-container";
-
-function isHidden(el: Element, kind: ControlKind): boolean {
-  if (el.closest(`[hidden], [aria-hidden='true'], ${WIDGET_INTERNALS}`)) return true;
+function isHidden(el: Element, kind: ControlKind, a: AtsAdapter): boolean {
+  if (el.closest("[hidden], [aria-hidden='true']") || a.ignore(el)) return true;
   const s = el.ownerDocument.defaultView?.getComputedStyle(el as HTMLElement);
   if (s?.display === "none" || s?.visibility === "hidden") return true;
   // Also catch display:none ancestors (Chrome only; absent in jsdom). Not for radios/checkboxes,
@@ -159,28 +142,16 @@ function isHidden(el: Element, kind: ControlKind): boolean {
   return (kind === "text" || kind === "textarea" || kind === "combobox") && (el as HTMLElement).checkVisibility?.() === false;
 }
 
-/**
- * The whole react-select widget (control + menu) around a combobox input. Not a generic
- * "[class*=container]": react-select's inner "input-container"/"value-container" would match first.
- * Structure: container > control > value-container > (single-value, input-container > input).
- */
-export function comboRoot(input: Element): Element | null {
-  return input.closest(".select__container, .select-shell") ?? input.closest("[class*='control']")?.parentElement ?? null;
-}
-
-/** Selected-value display of a react-select-style combobox; its input only holds search text. */
-const COMBO_VALUE = ".select__single-value, .select__multi-value, [class*='singleValue'], [class*='multiValue']";
-
-function isFilled(el: Control): boolean {
+function isFilled(el: Control, a: AtsAdapter): boolean {
   if (el instanceof HTMLInputElement && el.type === "file") return (el.files?.length ?? 0) > 0;
   if (el instanceof HTMLSelectElement) return el.selectedIndex > 0 || (el.value !== "" && el.options[0]?.value !== el.value);
-  if (el.getAttribute("role") === "combobox" && comboRoot(el)?.querySelector(COMBO_VALUE)?.textContent?.trim()) return true;
+  if (el.getAttribute("role") === "combobox") return driverFor(a, el).isFilled(el);
   return el.value.trim() !== "";
 }
 
 /** File inputs often have a generic label ("Attach"); use id/name/nearby heading too. */
-function fileHint(el: Control, label: string): string {
-  const box = el.closest(CONTAINERS) ?? el.parentElement?.parentElement;
+function fileHint(el: Control, label: string, a: AtsAdapter): string {
+  const box = el.closest(a.containers) ?? el.parentElement?.parentElement;
   const heading = box?.querySelector("label, legend, [class*='label'], h3, h4")?.textContent ?? "";
   return [label, el.id, el.getAttribute("name") ?? "", heading].join(" ").replace(/[_-]/g, " ");
 }
@@ -195,7 +166,8 @@ function stamp(el: Element): string {
   return id;
 }
 
-export function scanFields(root: ParentNode, doc: Document = document): ScannedField[] {
+/** Scan with the adapter for `doc`'s host (generic when unknown); pass one to override. */
+export function scanFields(root: ParentNode, doc: Document = document, a: AtsAdapter = adapterFor(doc.location?.hostname ?? "")): ScannedField[] {
   const out: ScannedField[] = [];
   const seenGroups = new Set<string>();
   const controls = Array.from(root.querySelectorAll<Control>("input, textarea, select"));
@@ -204,7 +176,7 @@ export function scanFields(root: ParentNode, doc: Document = document): ScannedF
     const kind = kindOf(el);
     if (!kind) continue;
     // File inputs are routinely visually hidden behind "Attach" buttons; keep them.
-    if (kind !== "file" && isHidden(el, kind)) continue;
+    if (kind !== "file" && isHidden(el, kind, a)) continue;
 
     if (kind === "radio" || kind === "checkbox") {
       const name = el.getAttribute("name");
@@ -216,31 +188,31 @@ export function scanFields(root: ParentNode, doc: Document = document): ScannedF
       if (groupKey) seenGroups.add(groupKey);
       const groupId = stamp(members[0]!);
       members.forEach((m) => m.setAttribute(ATTR, groupId));
-      const label = labelFor(el, doc);
+      const label = labelFor(el, doc, a);
       out.push({
         id: groupId,
         key: classify(label, kind),
         kind,
         label,
-        required: isRequired(el, doc),
+        required: isRequired(el, doc, a),
         options: members.map((m) => optionLabel(m, doc)),
         filled: members.some((m) => m.checked),
       });
       continue;
     }
 
-    const label = labelFor(el, doc);
+    const label = labelFor(el, doc, a);
     const max = (el as HTMLInputElement).maxLength;
-    const classifyText = kind === "file" ? fileHint(el, label) : label;
+    const classifyText = kind === "file" ? fileHint(el, label, a) : label;
     out.push({
       id: stamp(el),
       key: classify(classifyText, kind),
       kind,
       label,
-      required: isRequired(el, doc),
+      required: isRequired(el, doc, a),
       maxLength: max && max > 0 ? max : undefined,
       options: el instanceof HTMLSelectElement ? Array.from(el.options).map((o) => o.text.trim()).filter(Boolean) : undefined,
-      filled: isFilled(el),
+      filled: isFilled(el, a),
     });
   }
   return out;

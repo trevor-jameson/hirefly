@@ -12,8 +12,17 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
   - `context.ts`: read-only access to `data/`. Resume text comes from `.docx` via macOS `textutil`.
   - Routes: `/health`, `/profile`, `/resume/:variant`, `/jobs/upsert`, `/answer`, `/answer/approve`, `/applications`, `/llm/ping`.
 - `packages/extension`: MV3 extension bundled with esbuild (`build.mjs`, `public/manifest.json`), output to `dist/` (gitignored).
-  - `fields.ts`: label-based scanner and classifier, shared by all ATSs.
-  - `fill.ts`: React-safe filling, including react-select comboboxes and resume upload via `DataTransfer`.
+  - Shared by every ATS:
+    - `fields.ts`: label-based scanner and classifier.
+    - `fill.ts`: value choice per field, fill passes, resume upload via `DataTransfer`.
+    - `match.ts`: option matching (`Want`, `matchOption`).
+    - `dom.ts`: React-safe setters, `waitFor`.
+  - `adapters/`: **everything that differs per job board.** One `AtsAdapter` per board (`greenhouse.ts`, `lever.ts`, `ashby.ts`, plus a `generic.ts` fallback), selected by hostname in `content.ts`. An adapter holds:
+    - question container and label selectors
+    - widget internals to ignore
+    - `WidgetDriver`s that detect, read and fill custom controls
+    - `combobox.ts`: the shared searchable-select algorithm (`searchSelect`), parameterized by `SelectOps` (how a widget opens, where its options live, how it shows a value).
+  - **Board-specific behavior goes in that board's adapter, never in the shared files,** so a fix for one board can't break another. Only Greenhouse is verified live. Lever and Ashby currently use the generic driver.
   - `ats.ts`: ATS public-API job metadata.
   - `content.ts`, `background.ts`, `sidepanel.ts`.
 - `data/` (**gitignored, personal**): `profile.yaml`, `resume_nyc/`, `resume_dc/`, `stories/`, `jobsearch.db`.
@@ -37,9 +46,10 @@ pnpm db:generate                         # after editing core/src/schema.ts
 
 ## Extension conventions (learned the hard way)
 - Profile answers can be a string, a boolean, or a priority-ordered list (`Want` in `fill.ts`). `matchOption` tries tiers in order: exact, decline-equivalence, prefix, then whole-word containment ("Male" must never match "Female"). Curly apostrophes are normalized.
-- Greenhouse controls react-select's `menuIsOpen` and opens menus on **mouseup / ArrowDown keyup**, not mousedown/keydown. `setCombobox` sends full press/release pairs.
-- Never search the whole document for `[role=option]`. Greenhouse's phone dial-code picker (intl-tel-input) keeps about 244 hidden options in the page ("Isle of Man+44"). `visibleOptions` scopes to `aria-controls` (set only while a menu is open), else the select's own container.
-- `phone` classifies text inputs only, because the dial-code search combobox inherits the "Phone" label.
+- Greenhouse controls react-select's `menuIsOpen` and opens menus on **mouseup / ArrowDown keyup**, not mousedown/keydown. The Greenhouse driver's `open` sends full press/release pairs.
+- Never search the whole document for `[role=option]`. Greenhouse's phone dial-code picker (intl-tel-input) keeps about 244 hidden options in the page ("Isle of Man+44"). `widgetOptions` scopes to `aria-controls` (set only while a menu is open), else the adapter's widget root.
+- `phone` classifies text inputs only, because the dial-code search combobox inherits the "Phone" label. Adapters also `ignore` intl-tel-input internals.
+- A react-select input only holds search text. Filled state comes from the driver's `valueSelector` (`.select__single-value` on Greenhouse).
 - `fillForm` rescans after filling and fills newly revealed fields, such as Greenhouse's race question after Hispanic/Latino = No.
 - react-select: **never fire `blur` while typing a filter** (`setNativeValue(..., { blur: false })`). Blur closes the menu and clears the search.
 - Combobox timing is deliberately tight, because the user rejected a slow version:
@@ -48,7 +58,8 @@ pnpm db:generate                         # after editing core/src/schema.ts
   - long local lists: 300 ms per query
   - remote search (menu empty until typing): one query, 3 s
   - Tests assert these limits. Don't add per-candidate network waits.
-- jsdom lacks `CSS.escape` and `DataTransfer`; they're polyfilled in `packages/extension/test/setup.ts`. The combobox mock in `fill.test.ts` models react-select blur, and remote (geocoder) mode.
+- jsdom lacks `CSS.escape` and `DataTransfer`; they're polyfilled in `packages/extension/test/setup.ts`. The combobox mocks in `fill.test.ts` model react-select blur and remote (geocoder) mode, and, for Greenhouse, opening on mouseup with the dial-code decoys present.
+- Fixtures: `greenhouse.html` and `lever.html` are pre-hydration HTML, so they lack client-rendered widgets. `greenhouse-hydrated-oddball.html` is the rendered DOM, captured with `"Google Chrome" --headless=new --user-data-dir=<tmp> --virtual-time-budget=8000 --dump-dom <url>`, and its scan output is snapshotted in `fields.test.ts`. Capture hydrated fixtures this way for each new board.
 
 ## Status (2026-12-10)
 Done:

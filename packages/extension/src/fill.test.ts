@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { scanFields } from "./fields.js";
-import { candidates, degreeCandidates, fillFields, fillForm, locationCandidates, matchOption, searchQueries, setCombobox } from "./fill.js";
+import { searchQueries } from "./adapters/combobox.js";
+import { genericSelect } from "./adapters/generic.js";
+import { greenhouseSelect } from "./adapters/greenhouse.js";
+import { candidates, degreeCandidates, fillFields, fillForm, locationCandidates, matchOption } from "./fill.js";
 import type { FlatProfile } from "./types.js";
 
 describe("matchOption", () => {
@@ -165,7 +168,7 @@ describe("fillFields", () => {
   });
 });
 
-describe("setCombobox", () => {
+describe("generic searchable select", () => {
   /** Minimal react-select stand-in: options render on mousedown and filter on input; clicking one sets data-picked. */
   /** remote: like a geocoder, the menu is empty until you type and results arrive after searchDelayMs. */
   function combobox(options: string[], { searchDelayMs = 0, staleFirst = false, remote = false } = {}) {
@@ -210,49 +213,49 @@ describe("setCombobox", () => {
 
   it("picks the first candidate present in a short list", async () => {
     const input = combobox(["Woman", "Man", "Decline to self-identify"]);
-    expect(await setCombobox(input, ["Male", "Man"])).toBe(true);
+    expect(await genericSelect.fill(input, ["Male", "Man"])).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("Man");
   });
 
   it("types each candidate to filter long lists, in order", async () => {
     const many = Array.from({ length: 30 }, (_, i) => `Option ${i}`).concat(["I am not a protected veteran"]);
     const input = combobox(many);
-    expect(await setCombobox(input, ["Not listed anywhere", "I am not a protected veteran"])).toBe(true);
+    expect(await genericSelect.fill(input, ["Not listed anywhere", "I am not a protected veteran"])).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("I am not a protected veteran");
   });
 
   it("selects a country from a long, dial-code-suffixed list (Greenhouse phone country)", async () => {
     const countries = ["Afghanistan +93", "Albania +355", ...Array.from({ length: 200 }, (_, i) => `Country${i} +${i}`), "United States +1", "United States Minor Outlying Islands +1", "Uruguay +598"];
     const input = combobox(countries);
-    expect(await setCombobox(input, ["United States +1", "United States"])).toBe(true);
+    expect(await genericSelect.fill(input, ["United States +1", "United States"])).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("United States +1");
   });
 
   it("waits for async search results (Greenhouse Location (City) geocoder)", async () => {
     const cities = ["Rockville, Connecticut, United States", "Rockville, Maryland, United States", "New York, New York, United States"];
     const input = combobox(cities, { searchDelayMs: 600, remote: true });
-    expect(await setCombobox(input, locationCandidates("Rockville, MD"))).toBe(true);
+    expect(await genericSelect.fill(input, locationCandidates("Rockville, MD"))).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("Rockville, Maryland, United States");
   });
 
   it("ignores stale results shown while a search is loading", async () => {
     const cities = ["Rockville, Connecticut, United States", "Aardvark, Maryland, United States", "Rockville, Maryland, United States"];
     const input = combobox(cities, { searchDelayMs: 400, remote: true, staleFirst: true });
-    expect(await setCombobox(input, ["Rockville, Maryland, United States"])).toBe(true);
+    expect(await genericSelect.fill(input, ["Rockville, Maryland, United States"])).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("Rockville, Maryland, United States");
   });
 
   it("fails fast on a short list with no match (no typing, no long waits)", async () => {
     const input = combobox(["Yes", "No"]);
     const t0 = Date.now();
-    expect(await setCombobox(input, ["Maybe", "Perhaps", "Unsure"])).toBe(false);
+    expect(await genericSelect.fill(input, ["Maybe", "Perhaps", "Unsure"])).toBe(false);
     expect(Date.now() - t0).toBeLessThan(500);
   });
 
   it("fails fast on a long local list with no match", async () => {
     const input = combobox(Array.from({ length: 40 }, (_, i) => `Option ${i}`));
     const t0 = Date.now();
-    expect(await setCombobox(input, ["Nope", "Nada", "Zilch"])).toBe(false);
+    expect(await genericSelect.fill(input, ["Nope", "Nada", "Zilch"])).toBe(false);
     expect(Date.now() - t0).toBeLessThan(1500); // 300ms open + 3 × 300ms local searches
   });
 
@@ -260,13 +263,13 @@ describe("setCombobox", () => {
     const input = combobox(["Somewhere, Else, United States"], { searchDelayMs: 100, remote: true });
     let searches = 0;
     input.addEventListener("input", () => input.value && searches++);
-    expect(await setCombobox(input, locationCandidates("Rockville, MD"))).toBe(false);
+    expect(await genericSelect.fill(input, locationCandidates("Rockville, MD"))).toBe(false);
     expect(searches).toBe(1);
   });
 
   it("returns false when no candidate matches", async () => {
     const input = combobox(["Yes", "No"]);
-    expect(await setCombobox(input, ["Maybe", "Perhaps"])).toBe(false);
+    expect(await genericSelect.fill(input, ["Maybe", "Perhaps"])).toBe(false);
     expect(input.hasAttribute("data-picked")).toBe(false);
   });
 });
@@ -278,7 +281,7 @@ describe("setCombobox", () => {
  * - aria-controls is set only while the menu is open, and the menu renders inside .select__container;
  * - the page also holds the phone dial-code picker's ~244 role=option nodes ("Isle of Man+44", "Norway+47").
  */
-describe("setCombobox on a Greenhouse-shaped page", () => {
+describe("greenhouse select on a Greenhouse-shaped page", () => {
   const DIAL_CODES = ["Afghanistan+93", "Isle of Man+44", "Norway+47", "Norfolk Island+672", ...Array.from({ length: 240 }, (_, i) => `Country${i}+${i}`)];
 
   function ghSelect(options: string[], { remote = false, searchDelayMs = 0 } = {}) {
@@ -326,21 +329,21 @@ describe("setCombobox on a Greenhouse-shaped page", () => {
 
   it("never matches the phone picker's hidden dial codes (Gender ended up as typed 'Man' → Isle of Man)", async () => {
     const input = ghSelect(["Male", "Female", "Decline To Self Identify"]);
-    expect(await setCombobox(input, ["Male", "Man"])).toBe(true);
+    expect(await greenhouseSelect.fill(input, ["Male", "Man"])).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("Male");
     expect(input.value).toBe("");
   });
 
   it("picks No for Hispanic/Latino instead of Norway+47", async () => {
     const input = ghSelect(["Yes", "No", "Decline To Self Identify"]);
-    expect(await setCombobox(input, "No")).toBe(true);
+    expect(await greenhouseSelect.fill(input, "No")).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("No");
   });
 
   it("picks Bachelor's Degree from the short degree list without typing", async () => {
     const degrees = ["Associate's Degree", "Bachelor's Degree", "Doctor of Medicine (M.D.)", "Doctor of Philosophy (Ph.D.)", "Engineer's Degree", "High School", "Juris Doctor (J.D.)", "Master of Business Administration (M.B.A.)", "Master's Degree", "Other"];
     const input = ghSelect(degrees);
-    expect(await setCombobox(input, degreeCandidates("Bachelor of Arts")!)).toBe(true);
+    expect(await greenhouseSelect.fill(input, degreeCandidates("Bachelor of Arts")!)).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("Bachelor's Degree");
   });
 
@@ -348,7 +351,7 @@ describe("setCombobox on a Greenhouse-shaped page", () => {
     const input = ghSelect(["Rockville, Connecticut, United States", "Rockville, Maryland, United States"], { remote: true, searchDelayMs: 400 });
     let searches = 0;
     input.addEventListener("input", () => input.value && searches++);
-    expect(await setCombobox(input, locationCandidates("Rockville, MD"))).toBe(true);
+    expect(await greenhouseSelect.fill(input, locationCandidates("Rockville, MD"))).toBe(true);
     expect(input.getAttribute("data-picked")).toBe("Rockville, Maryland, United States");
     expect(searches).toBe(1);
   });
