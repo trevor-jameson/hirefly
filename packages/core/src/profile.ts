@@ -21,6 +21,8 @@ const Variant = z.object({
 const EeoAnswer = z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).nullable();
 export type EeoAnswer = z.infer<typeof EeoAnswer>;
 
+const Comp = z.object({ range: z.string(), single: z.number() }).nullable();
+
 export const ProfileSchema = z.object({
   name: z.object({ first: z.string(), last: z.string(), preferred: z.string().nullable(), middleInitial: z.string().nullable() }),
   email: z.string(),
@@ -38,7 +40,8 @@ export const ProfileSchema = z.object({
     authorizedUS: z.boolean().nullable(),
     requiresSponsorship: z.boolean().nullable(),
   }),
-  compExpectation: z.object({ nyc: z.string().nullable(), dc: z.string().nullable() }),
+  /** Desired pay per variant. `range` goes into fields that take free text, `single` into number-only fields. */
+  compExpectation: z.object({ nyc: Comp, dc: Comp }),
   /**
    * EEO answers. null => leave untouched for the user. A string, or a priority-ordered list of
    * acceptable option texts (boards word options differently, e.g. ["Male", "Man"]).

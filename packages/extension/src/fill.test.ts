@@ -5,7 +5,7 @@ import { searchQueries } from "./adapters/combobox.js";
 import { genericSelect } from "./adapters/generic.js";
 import { greenhouseSelect } from "./adapters/greenhouse.js";
 import { lever } from "./adapters/lever.js";
-import { OFFICE, candidates, degreeCandidates, fillFields, fillForm, locationCandidates, matchOption } from "./fill.js";
+import { OFFICE, candidates, salaryFor, degreeCandidates, fillFields, fillForm, locationCandidates, matchOption } from "./fill.js";
 import type { FlatProfile } from "./types.js";
 
 describe("matchOption", () => {
@@ -421,6 +421,39 @@ describe("website", () => {
     mount("https://mine.example.com");
     await fillFields(scanFields(document.body, document), withSite, "nyc", null);
     expect(val("o")).toBe("");
+  });
+});
+
+describe("text boxes asking yes/no and pay (Lever, 2026-12-14)", () => {
+  const p = { ...profile, compExpectation: { nyc: { range: "180000 - 220000", single: 200000 }, dc: null } };
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement).value;
+
+  it("types No for sponsorship and the range for expected compensation", async () => {
+    document.body.innerHTML = `<form>
+      <label for="s">Do you now or in the future require sponsorship to work in the United States?</label><input id="s">
+      <label for="c">What is your expected compensation range?</label><input id="c">
+      <label for="n">Desired salary</label><input id="n" type="number"></form>`;
+    await fillFields(scanFields(document.body, document), p, "nyc", null);
+    expect([val("s"), val("c"), val("n")]).toEqual(["No", "180000 - 220000", "200000"]);
+  });
+  it("leaves pay blank when the variant has none", async () => {
+    document.body.innerHTML = `<form><label for="c">Expected salary</label><input id="c"></form>`;
+    const report = await fillFields(scanFields(document.body, document), p, "dc", null);
+    expect(val("c")).toBe("");
+    expect(report.skipped[0]?.reason).toBe("no value in profile");
+  });
+  it("uses the single figure only where the field takes just a number", () => {
+    const comp = { range: "180000 - 220000", single: 200000 };
+    const input = (attrs: string) => {
+      document.body.innerHTML = `<input ${attrs}>`;
+      return document.querySelector("input")!;
+    };
+    expect(salaryFor(comp, "Desired salary (numbers only)")).toBe("200000");
+    expect(salaryFor(comp, "Expected salary, no ranges please")).toBe("200000");
+    expect(salaryFor(comp, "Salary", input('inputmode="numeric"'))).toBe("200000");
+    expect(salaryFor(comp, "Salary", input('pattern="[0-9]*"'))).toBe("200000");
+    expect(salaryFor(comp, "What is your expected compensation range?", input(""))).toBe("180000 - 220000");
+    expect(salaryFor(null, "Salary")).toBeNull();
   });
 });
 

@@ -13,6 +13,9 @@ export type FieldKey =
   | "question" // free text → drafted by the answer engine
   | "unknown"; // something we can't classify: user fills it
 
+/** Desired pay: `range` for free-text fields ("180000 - 220000"), `single` for number-only ones. */
+export type Comp = { range: string; single: number };
+
 export type ControlKind = "text" | "textarea" | "select" | "radio" | "checkbox" | "file" | "combobox";
 
 export interface ScannedField {
@@ -49,7 +52,7 @@ export interface FlatProfile {
   yearsExperience: number | null;
   education: { school: string; degree: string; field: string; year: string } | null;
   workAuth: { authorizedUS: boolean | null; requiresSponsorship: boolean | null };
-  compExpectation: { nyc: string | null; dc: string | null };
+  compExpectation: { nyc: Comp | null; dc: Comp | null };
   /** Each answer is one string or a priority-ordered list of acceptable option texts. */
   eeo: { gender: EeoAnswer; race: EeoAnswer; hispanicLatino: EeoAnswer; veteran: EeoAnswer; disability: EeoAnswer };
   howDidYouHear: string | null;

@@ -2,7 +2,7 @@ import { adapterFor, customDriver, driverFor, type AtsAdapter } from "./adapters
 import { setNativeValue, sleep } from "./dom.js";
 import { findById } from "./fields.js";
 import { candidates, describeWant, matchOption, type Want } from "./match.js";
-import type { FieldKey, FillReport, FlatProfile, ScannedField } from "./types.js";
+import type { Comp, FieldKey, FillReport, FlatProfile, ScannedField } from "./types.js";
 
 export { candidates, describeWant, matchOption, type Want } from "./match.js";
 export { setNativeValue } from "./dom.js";
@@ -62,7 +62,23 @@ export const OFFICE_AREA: Record<"nyc" | "dc", RegExp> = {
 /** Keys answered once per form: "Portfolio URL" and "Other website" both classify as website. */
 const ONCE_PER_FORM: FieldKey[] = ["website"];
 
-export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc", label = ""): Value {
+/**
+ * A number-only field gets the single figure; anything else gets the range. Number-only means
+ * type=number, a numeric keyboard, a digits-only pattern, or a label that says so.
+ */
+export function salaryFor(comp: Comp | null, label: string, el?: Element): string | null {
+  if (!comp) return null;
+  const i = el instanceof HTMLInputElement ? el : null;
+  const numeric =
+    i?.type === "number" ||
+    i?.inputMode === "numeric" ||
+    i?.inputMode === "decimal" ||
+    /^\^?\[?\\d|^\^?\[0-9/.test(i?.pattern ?? "") ||
+    /\bnumbers? only|\bnumeric|\bdigits\b|single (number|figure|value)|\bno ranges?\b|not a range/i.test(label);
+  return numeric ? String(comp.single) : comp.range;
+}
+
+export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc", label = "", el?: Element): Value {
   switch (key) {
     case "firstName": return p.name.first;
     case "lastName": return p.name.last;
@@ -85,7 +101,7 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc", l
     // Yes only for the office the variant targets; any other city is the user's call.
     case "commute": return OFFICE_AREA[variant].test(label) ? true : null;
     case "startDate": return p.startDate;
-    case "salary": return p.compExpectation[variant];
+    case "salary": return salaryFor(p.compExpectation[variant], label, el);
     case "howHeard": return p.howDidYouHear;
     case "eeoGender": return p.eeo.gender;
     case "eeoRace": return p.eeo.race;
@@ -166,7 +182,7 @@ export async function fillFields(
       continue;
     }
 
-    const v = valueFor(f.key, profile, variant, f.label);
+    const v = valueFor(f.key, profile, variant, f.label, els[0]);
     if (v === null || candidates(v).length === 0) {
       skip(f, f.key === "commute" ? `not about the ${variant.toUpperCase()} office: answer it yourself` : "no value in profile");
       continue;
@@ -181,8 +197,10 @@ export async function fillFields(
       case "text":
       case "textarea":
         {
-          const text = candidates(v).find((c): c is string => typeof c === "string");
-          if (text === undefined) skip(f, "boolean value for text field");
+          // Yes/no answers typed into a text box ("Do you require sponsorship?" → "No").
+          const c = candidates(v);
+          const text = c.find((x): x is string => typeof x === "string") ?? (typeof c[0] === "boolean" ? (c[0] ? "Yes" : "No") : undefined);
+          if (text === undefined) skip(f, "no text value");
           else {
             setNativeValue(els[0] as HTMLInputElement, text);
             done = true;

@@ -7,7 +7,7 @@ currentTitle: Senior Software Engineer
 yearsExperience: 8
 education: null
 workAuth: { authorizedUS: true, requiresSponsorship: false }
-compExpectation: { nyc: null, dc: null }
+compExpectation: { nyc: { range: "100000 - 120000", single: 110000 }, dc: null }
 eeo: { gender: null, race: null, hispanicLatino: null, veteran: null, disability: null }
 howDidYouHear: null
 variants:

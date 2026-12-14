@@ -81,7 +81,7 @@ Lever (Wealthfront Backend Engineer, 2026-12-14): checked by Claude with a place
 Open items:
 - Ashby has not been live-tested; its yes/no button questions are unsupported.
 - Phase 1 story-bank interview is paused; see `data/stories/_interview-log.md`. Drafts are thin until it's finished.
-- `data/profile.yaml` TODOs: work auth, sponsorship, salary, DC start date, howDidYouHear.
+- `data/profile.yaml` TODOs: DC salary, DC start date, howDidYouHear. Salary is `{ range, single }` per variant: free-text fields get the range, number-only fields the single figure.
 - Not started:
   - Phase 4: discovery cron
   - Phase 5: Gmail status tracking (Google Calendar connector not yet authorized)
