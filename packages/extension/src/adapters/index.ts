@@ -13,7 +13,12 @@ export function adapterFor(host: string): AtsAdapter {
   return ADAPTERS.find((a) => a.matches(host)) ?? generic;
 }
 
-/** The driver that operates a custom control, or the generic one. */
+/** The adapter's driver for this control, if it is a custom widget. */
+export function customDriver(adapter: AtsAdapter, el: Element): WidgetDriver | undefined {
+  return adapter.widgets.find((w) => w.detect(el));
+}
+
+/** The driver that operates a combobox: the adapter's own, or the generic one. */
 export function driverFor(adapter: AtsAdapter, el: Element): WidgetDriver {
-  return adapter.widgets.find((w) => w.detect(el)) ?? genericSelect;
+  return customDriver(adapter, el) ?? genericSelect;
 }

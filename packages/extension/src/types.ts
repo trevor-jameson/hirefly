@@ -5,8 +5,9 @@ export type FieldKey =
   | "email" | "phone"
   | "linkedin" | "github" | "website"
   | "currentCompany" | "currentTitle" | "location" | "country"
+  | "officeLocation" // which of the posting's offices you're applying to: picked from the NYC/DC variant
   | "resume" | "coverLetter"
-  | "workAuth" | "sponsorship" | "relocate" | "startDate" | "salary" | "howHeard"
+  | "workAuth" | "sponsorship" | "relocate" | "commute" | "startDate" | "salary" | "howHeard"
   | "eeoGender" | "eeoRace" | "eeoHispanic" | "eeoVeteran" | "eeoDisability"
   | "school" | "degree" | "discipline" | "yearsExperience"
   | "question" // free text → drafted by the answer engine

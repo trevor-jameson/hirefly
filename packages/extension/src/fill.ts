@@ -1,4 +1,4 @@
-import { adapterFor, driverFor, type AtsAdapter } from "./adapters/index.js";
+import { adapterFor, customDriver, driverFor, type AtsAdapter } from "./adapters/index.js";
 import { setNativeValue, sleep } from "./dom.js";
 import { findById } from "./fields.js";
 import { candidates, describeWant, matchOption, type Want } from "./match.js";
@@ -47,7 +47,22 @@ export function degreeCandidates(degree: string | null | undefined): string[] | 
   return unique(out);
 }
 
-export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): Value {
+/** How postings name the variant's city. No bare "Washington": it would match Washington state. */
+export const OFFICE: Record<"nyc" | "dc", string[]> = {
+  nyc: ["New York City, NY", "New York, NY", "New York City", "New York", "NYC"],
+  dc: ["Washington, DC", "Washington, D.C.", "Washington DC", "Washington D.C.", "District of Columbia"],
+};
+
+/** Text naming the variant's office area, for questions like "able to commute into the NYC office?". */
+export const OFFICE_AREA: Record<"nyc" | "dc", RegExp> = {
+  nyc: /\bnyc\b|new york|manhattan|brooklyn|tri-?state/i,
+  dc: /\bdc\b|\bd\.c\.|district of columbia|\bdmv\b/i,
+};
+
+/** Keys answered once per form: "Portfolio URL" and "Other website" both classify as website. */
+const ONCE_PER_FORM: FieldKey[] = ["website"];
+
+export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc", label = ""): Value {
   switch (key) {
     case "firstName": return p.name.first;
     case "lastName": return p.name.last;
@@ -61,11 +76,14 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc"): 
     case "currentCompany": return p.currentCompany;
     case "currentTitle": return p.currentTitle;
     case "location": return locationCandidates(p.location);
+    case "officeLocation": return OFFICE[variant];
     // Phone-country pickers append dial codes ("United States +1"); address dropdowns don't.
     case "country": return ["United States +1", "United States", "United States of America"];
     case "workAuth": return p.workAuth.authorizedUS;
     case "sponsorship": return p.workAuth.requiresSponsorship;
     case "relocate": return p.willingToRelocate;
+    // Yes only for the office the variant targets; any other city is the user's call.
+    case "commute": return OFFICE_AREA[variant].test(label) ? true : null;
     case "startDate": return p.startDate;
     case "salary": return p.compExpectation[variant];
     case "howHeard": return p.howDidYouHear;
@@ -121,10 +139,16 @@ export async function fillFields(
   const skip = (f: ScannedField, reason: string) => report.skipped.push({ id: f.id, key: f.key, label: f.label, reason });
   const ok = (f: ScannedField) => report.filled.push({ id: f.id, key: f.key, label: f.label });
 
+  const given = new Set(fields.filter((f) => f.filled && ONCE_PER_FORM.includes(f.key)).map((f) => f.key));
+
   for (const f of fields) {
     if (f.key === "question" || f.key === "unknown" || f.key === "coverLetter") continue;
     if (f.filled) {
       skip(f, "already filled");
+      continue;
+    }
+    if (given.has(f.key)) {
+      skip(f, "already given in another field");
       continue;
     }
     const els = findById(f.id, root);
@@ -142,14 +166,18 @@ export async function fillFields(
       continue;
     }
 
-    const v = valueFor(f.key, profile, variant);
+    const v = valueFor(f.key, profile, variant, f.label);
     if (v === null || candidates(v).length === 0) {
-      skip(f, "no value in profile");
+      skip(f, f.key === "commute" ? `not about the ${variant.toUpperCase()} office: answer it yourself` : "no value in profile");
       continue;
     }
 
     let done = false;
-    switch (f.kind) {
+    const custom = customDriver(a, els[0]!);
+    if (custom) {
+      done = await custom.fill(els[0]!, v);
+      if (!done) skip(f, `couldn't pick "${describeWant(v)}" from dropdown`);
+    } else switch (f.kind) {
       case "text":
       case "textarea":
         {
@@ -177,7 +205,10 @@ export async function fillFields(
       default:
         skip(f, `unsupported control ${f.kind}`);
     }
-    if (done) ok(f);
+    if (done) {
+      ok(f);
+      if (ONCE_PER_FORM.includes(f.key)) given.add(f.key);
+    }
   }
   return report;
 }

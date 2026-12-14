@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { greenhouse, lever, type AtsAdapter } from "./adapters/index.js";
-import { classify, scanFields } from "./fields.js";
+import { classify, needsYou, scanFields } from "./fields.js";
 import type { ScannedField } from "./types.js";
 
 
@@ -32,6 +32,18 @@ describe("classify", () => {
     ["Location (City)", "combobox", "location"],
     ["Degree", "combobox", "degree"],
     ["Discipline", "combobox", "discipline"],
+    ["Highest Education Completed?", "select", "degree"],
+    ["What is your highest level of education?", "select", "degree"],
+    ["What was your major field of study?", "text", "discipline"],
+    ["Major", "text", "discipline"],
+    ["Which location are you applying for?", "select", "officeLocation"],
+    ["This position is based in NYC. Are you located in the tri-state area and able to commute into the NYC office 2x a week?", "radio", "commute"],
+    ["Are you able to commute to our Arlington, VA office?", "select", "commute"],
+    ["This role is based in Austin. Would you be able to work from the office 3 days a week?", "radio", "commute"],
+    ["Where are you based?", "text", "location"], // not a commute question
+    ["Which office are you applying to?", "radio", "officeLocation"],
+    ["Location", "combobox", "location"],
+    ["Describe a major project you led and the trade-offs you made", "textarea", "question"],
     ["Pronouns", "checkbox", "unknown"],
   ] as const)("%s (%s) → %s", (label, kind, key) => expect(classify(label, kind)).toBe(key));
 });
@@ -118,5 +130,56 @@ describe("greenhouse hydrated fixture (Oddball, captured live 2026-12-10)", () =
         "eeoVeteran | combobox | opt | Veteran Status",
       ]
     `);
+  });
+});
+
+describe("lever hydrated fixture (Wealthfront, captured live 2026-12-14)", () => {
+  it("scans every question with the expected key, kind and required flag", () => {
+    const rows = scanFixture("lever-hydrated-wealthfront", lever).map((f) => `${f.key} | ${f.kind} | ${f.required ? "req" : "opt"} | ${f.label}`);
+    expect(rows).toMatchInlineSnapshot(`
+      [
+        "officeLocation | select | opt | Which location are you applying for?",
+        "resume | file | req | Resume/CV",
+        "fullName | text | req | Full name",
+        "email | text | req | Email",
+        "phone | text | req | Phone",
+        "location | text | opt | Current location",
+        "currentCompany | text | opt | Current company",
+        "linkedin | text | opt | LinkedIn URL",
+        "website | text | opt | Portfolio URL",
+        "website | text | opt | Other website",
+        "unknown | select | req | Are you currently a Wealthfront client?",
+        "question | textarea | req | Why are you interested in Wealthfront?",
+        "howHeard | radio | req | How did you hear about us?",
+        "unknown | text | opt | If other, please specify:",
+        "sponsorship | radio | req | Do you now, or will you in the future, require sponsorship for employment visa status (e.g., H-1B visa status, etc.) to work legally for Wealthfront in the United States?",
+        "degree | select | req | Highest Education Completed?",
+        "unknown | text | opt | If other, please specify:",
+        "discipline | text | req | What was your major field of study?",
+        "school | select | req | What university did you attend?",
+        "unknown | radio | req | Would you be able to interview in Java?",
+        "unknown | checkbox | opt | While we support remote work, many of our team members enjoy the option to collaborate in person in Palo Alto, San Francisco, New York or Seattle. Would you be open to relocating to any of these locations?",
+        "eeoGender | select | opt | Gender",
+        "eeoRace | select | opt | Race",
+        "eeoVeteran | select | opt | Veteran status",
+      ]
+    `);
+  });
+});
+
+describe("needsYou", () => {
+  const f = (over: Partial<ScannedField>): ScannedField => ({ id: "x", key: "unknown", kind: "text", label: "L", required: false, filled: false, ...over });
+  it("lists unknowns and required choice questions left empty, nothing else", () => {
+    const fields = [
+      f({ label: "unknown text", key: "unknown" }),
+      f({ label: "required commute radio", key: "commute", kind: "radio", required: true }),
+      f({ label: "required howHeard select", key: "howHeard", kind: "select", required: true }),
+      f({ label: "required combobox", key: "location", kind: "combobox", required: true }),
+      f({ label: "optional radio", key: "eeoRace", kind: "radio" }),
+      f({ label: "filled required radio", key: "sponsorship", kind: "radio", required: true, filled: true }),
+      f({ label: "required free-text question", key: "question", kind: "textarea", required: true }),
+      f({ label: "required text", key: "phone", kind: "text", required: true }),
+    ];
+    expect(needsYou(fields).map((x) => x.label)).toEqual(["unknown text", "required commute radio", "required howHeard select", "required combobox"]);
   });
 });

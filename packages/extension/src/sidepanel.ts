@@ -1,4 +1,5 @@
 import type { BackgroundRequest, ContentRequest, FillReport, FlatProfile, JobMeta, ScanResult, ScannedField } from "./types.js";
+import { needsYou } from "./fields.js";
 
 // ---------- plumbing ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -251,7 +252,7 @@ function render(resetReport = true) {
   $("qSec").hidden = !qs.length;
   $("questions").replaceChildren(...qs.map(questionCard));
 
-  const attn = fields.filter((f) => !f.filled && (f.key === "unknown" || f.kind === "combobox") && (f.required || f.key === "unknown"));
+  const attn = needsYou(fields);
   $("attnSec").hidden = !attn.length;
   $("attn").replaceChildren(...attn.map((f) => reportItem(f.id, `${f.label || "(unlabeled)"}${f.required ? " *" : ""}`, f.kind)));
 }

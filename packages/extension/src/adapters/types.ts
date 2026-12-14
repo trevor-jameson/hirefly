@@ -31,6 +31,9 @@ export interface AtsAdapter {
   containerLabels: string;
   /** Controls that belong to a widget's internals, never a question. */
   ignore(el: Element): boolean;
-  /** Tried in order; the first whose detect() matches operates the control. */
+  /** Real controls a widget library hides visually (select2's <select>); scanned despite looking hidden. */
+  scanHidden?(el: Element): boolean;
+  /** Tried in order on every control; the first whose detect() matches operates it. Unmatched
+   * comboboxes fall back to the generic searchable-select driver; other kinds use the built-in setters. */
   widgets: WidgetDriver[];
 }

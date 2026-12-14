@@ -4,7 +4,8 @@ import { scanFields } from "./fields.js";
 import { searchQueries } from "./adapters/combobox.js";
 import { genericSelect } from "./adapters/generic.js";
 import { greenhouseSelect } from "./adapters/greenhouse.js";
-import { candidates, degreeCandidates, fillFields, fillForm, locationCandidates, matchOption } from "./fill.js";
+import { lever } from "./adapters/lever.js";
+import { OFFICE, candidates, degreeCandidates, fillFields, fillForm, locationCandidates, matchOption } from "./fill.js";
 import type { FlatProfile } from "./types.js";
 
 describe("matchOption", () => {
@@ -357,6 +358,72 @@ describe("greenhouse select on a Greenhouse-shaped page", () => {
   });
 });
 
+describe("officeLocation", () => {
+  // Options from Lever's Wealthfront posting (2026-12-14)
+  const OPTS = ["Select...", "Palo Alto, CA", "New York City, NY", "Seattle, WA", "San Francisco, CA"];
+  it("picks the variant's office", async () => {
+    document.body.innerHTML = `<form><label for="o">Which location are you applying for?</label>
+      <select id="o">${OPTS.map((o, i) => `<option value="${i ? i : ""}">${o}</option>`).join("")}</select></form>`;
+    await fillFields(scanFields(document.body, document), profile, "nyc", null);
+    expect((document.getElementById("o") as HTMLSelectElement).value).toBe("2");
+  });
+  it("leaves it for the user when the posting has no office for the variant (never Seattle, WA for DC)", async () => {
+    document.body.innerHTML = `<form><label for="o">Which location are you applying for?</label>
+      <select id="o">${OPTS.map((o, i) => `<option value="${i ? i : ""}">${o}</option>`).join("")}</select></form>`;
+    const report = await fillFields(scanFields(document.body, document), profile, "dc", null);
+    expect((document.getElementById("o") as HTMLSelectElement).value).toBe("");
+    expect(report.skipped.find((s) => s.key === "officeLocation")?.reason).toMatch(/no option matches/);
+  });
+  it("matches the DC office however it is written", () => {
+    expect(matchOption(["Seattle, Washington", "Washington, D.C.", "Remote"], OFFICE.dc)).toBe(1);
+    expect(matchOption(["Seattle, Washington", "Washington DC Metro Area"], OFFICE.dc)).toBe(1);
+  });
+});
+
+describe("commute", () => {
+  const COMMUTE = "This position is based in NYC. Are you located in the tri-state area and able to commute into the NYC office 2x a week?";
+  const mount = (label: string) =>
+    (document.body.innerHTML = `<form><fieldset><legend>${label}</legend>
+      <label><input type="radio" name="c" value="y">Yes</label><label><input type="radio" name="c" value="n">No</label></fieldset></form>`);
+  const yes = () => (document.querySelector("input[value=y]") as HTMLInputElement).checked;
+
+  it("answers Yes when the question names the variant's office (Ro, 2026-12-14)", async () => {
+    mount(COMMUTE);
+    await fillFields(scanFields(document.body, document), profile, "nyc", null);
+    expect(yes()).toBe(true);
+  });
+  it("leaves another city's office to the user", async () => {
+    mount(COMMUTE);
+    const report = await fillFields(scanFields(document.body, document), profile, "dc", null);
+    expect(yes()).toBe(false);
+    expect(report.skipped[0]?.reason).toBe("not about the DC office: answer it yourself");
+    mount("This role is based in Austin. Are you able to commute to the office 3 days a week?");
+    await fillFields(scanFields(document.body, document), profile, "nyc", null);
+    expect(yes()).toBe(false);
+  });
+});
+
+describe("website", () => {
+  const withSite = { ...profile, links: { ...profile.links, website: "https://ada.example.com" } };
+  const mount = (portfolio = "") =>
+    (document.body.innerHTML = `<form>
+      <label for="p">Portfolio URL</label><input id="p" value="${portfolio}">
+      <label for="o">Other website</label><input id="o"></form>`);
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement).value;
+
+  it("is entered once per form (Portfolio URL, not also Other website)", async () => {
+    mount();
+    const report = await fillFields(scanFields(document.body, document), withSite, "nyc", null);
+    expect([val("p"), val("o")]).toEqual(["https://ada.example.com", ""]);
+    expect(report.skipped.find((s) => s.label === "Other website")?.reason).toBe("already given in another field");
+  });
+  it("isn't repeated when the user already entered it", async () => {
+    mount("https://mine.example.com");
+    await fillFields(scanFields(document.body, document), withSite, "nyc", null);
+    expect(val("o")).toBe("");
+  });
+});
+
 describe("fillForm", () => {
   it("fills fields revealed by an earlier answer (race appears after Hispanic/Latino = No)", async () => {
     document.body.innerHTML = `<form>
@@ -378,4 +445,100 @@ describe("fillForm", () => {
     expect((document.getElementById("race") as HTMLSelectElement).value).toBe("w");
     expect(report.filled.map((f) => f.key)).toEqual(["eeoHispanic", "eeoRace"]);
   });
+});
+
+/**
+ * Lever-shaped widgets, behavior copied from the live Wealthfront form (2026-12-14):
+ * the location search runs on keydown (debounced), a row is chosen on mousedown, and blur while
+ * the dropdown is showing clears the input and the hidden selectedLocation.
+ */
+describe("lever widgets on a Lever-shaped page", () => {
+  const ROWS: Record<string, string[]> = {
+    "New York, NY": ["New York, NY, USA", "New York Mills, MN, USA"],
+    "Boston, MA": ["Boston, MA, USA", "South Boston, VA, USA"],
+  };
+  let searches: string[] = [];
+  function mount() {
+    searches = [];
+    document.body.innerHTML = `<form><ul>
+      <li class="application-question"><label><div class="application-label">Current location </div>
+        <div class="application-field"><input class="location-input" id="location-input" type="text" name="location">
+          <input id="selected-location" type="hidden" name="selectedLocation">
+          <div class="dropdown-container" style="display:none"><div class="dropdown-results"></div></div></div></label></li>
+      <li class="application-question"><div class="application-label">What university did you attend?<span class="required">✱</span></div>
+        <div class="application-field"><select id="uni" class="select2-hidden-accessible" aria-hidden="true" tabindex="-1" required>
+          <option value="">Select a university or college</option><option value="1">Boston College</option><option value="2">Boston University</option></select>
+          <span class="select2 select2-container"><span class="select2-selection" role="combobox" aria-labelledby="s2r"><span id="s2r">Select a university or college</span></span></span></div></li>
+      <li class="application-question"><label><div class="application-label">Highest Education Completed?</div>
+        <div class="application-field"><select id="deg"><option value="">Select…</option><option value="hs">High School Diploma</option><option value="ba">Bachelor's Degree</option></select></div></label></li>
+      <li class="application-question"><label><div class="application-label">What was your major field of study?</div>
+        <div class="application-field"><input type="text" id="major" name="major"></div></label></li>
+    </ul></form>`;
+    const input = document.getElementById("location-input") as HTMLInputElement;
+    const hidden = document.getElementById("selected-location") as HTMLInputElement;
+    const box = document.querySelector<HTMLElement>(".dropdown-container")!;
+    const results = document.querySelector(".dropdown-results")!;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    input.addEventListener("input", () => (box.style.display = "block")); // input only shows the box
+    input.addEventListener("keydown", (e) => {
+      if (["ArrowUp", "ArrowDown", "Enter"].includes(e.key)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        searches.push(input.value);
+        results.innerHTML = (ROWS[input.value] ?? [])
+          .map((r, i) => `<div class="dropdown-location" id="location-${i}">${r}</div>`)
+          .join("");
+        results.querySelectorAll<HTMLElement>(".dropdown-location").forEach((row) =>
+          row.addEventListener("mousedown", () => {
+            input.value = row.textContent!;
+            hidden.value = JSON.stringify({ name: row.textContent, id: row.id });
+            box.style.display = "none";
+          }),
+        );
+      }, 100);
+    });
+    input.addEventListener("blur", () => {
+      if (box.style.display !== "none") {
+        input.value = "";
+        hidden.value = "";
+      }
+    });
+    return { input, hidden };
+  }
+  const lp: FlatProfile = { ...profile, location: "Boston, MA", education: { school: "Boston University", degree: "Bachelor of Arts", field: "Mathematics", year: "2010" } };
+
+  it("scans the select2 university picker and Lever's education wording", () => {
+    mount();
+    const rows = scanFields(document.body, document, lever).map((f) => `${f.key} | ${f.kind} | ${f.required ? "req" : "opt"} | ${f.filled}`);
+    expect(rows).toEqual(["location | text | opt | false", "school | select | req | false", "degree | select | opt | false", "discipline | text | opt | false"]);
+  });
+
+  it("searches the location on keydown, picks the row by mousedown, and the value survives blur", async () => {
+    const { input, hidden } = mount();
+    const report = await fillFields(scanFields(document.body, document, lever), lp, "nyc", null, document, lever);
+    input.dispatchEvent(new Event("blur"));
+    expect(input.value).toBe("Boston, MA, USA");
+    expect(JSON.parse(hidden.value).name).toBe("Boston, MA, USA");
+    expect(searches).toEqual(["Boston, MA"]);
+    expect((document.getElementById("uni") as HTMLSelectElement).value).toBe("2");
+    expect((document.getElementById("deg") as HTMLSelectElement).value).toBe("ba");
+    expect((document.getElementById("major") as HTMLInputElement).value).toBe("Mathematics");
+    expect(report.filled.map((f) => f.key)).toEqual(["location", "school", "degree", "discipline"]);
+  });
+
+  it("counts the location as filled only once a row was picked", () => {
+    const { input, hidden } = mount();
+    input.value = "Boston";
+    expect(scanFields(document.body, document, lever)[0]!.filled).toBe(false);
+    hidden.value = '{"name":"Boston, MA, USA"}';
+    expect(scanFields(document.body, document, lever)[0]!.filled).toBe(true);
+  });
+
+  it("clears the location and reports it when no row matches", async () => {
+    const { input, hidden } = mount();
+    const report = await fillFields(scanFields(document.body, document, lever), { ...lp, location: "Nowhere, ZZ" }, "nyc", null, document, lever);
+    expect(input.value).toBe("");
+    expect(hidden.value).toBe("");
+    expect(report.skipped.find((s) => s.key === "location")?.reason).toMatch(/couldn't pick/);
+  }, 6000);
 });

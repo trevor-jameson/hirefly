@@ -1,4 +1,4 @@
-import { adapterFor, driverFor, type AtsAdapter } from "./adapters/index.js";
+import { adapterFor, customDriver, driverFor, type AtsAdapter } from "./adapters/index.js";
 import type { ControlKind, FieldKey, ScannedField } from "./types.js";
 
 /**
@@ -25,6 +25,9 @@ const RULES: Rule[] = [
   { key: "sponsorship", re: /sponsor/ },
   { key: "workAuth", re: /authori[sz]ed to work|legally (authorized|eligible|able) to work|work authori[sz]ation|right to work|eligible to work/ },
   { key: "relocate", re: /relocat/, maxLen: 100 },
+  // "This position is based in NYC. Are you … able to commute into the NYC office 2x a week?" Postings word
+  // this freely; fill.ts answers only when the label names the variant's city.
+  { key: "commute", re: /commut|\bbased (in|out of)\b.*\b(able|willing|open) to\b|\bbased (in|out of)\b.*\b(can|could|would) you\b/, kinds: ["radio", "select", "combobox"] },
   { key: "startDate", re: /start date|when can you start|earliest.*start|available to start|availability to start/, maxLen: 120 },
   { key: "salary", re: /salary|compensation expectation|desired (pay|compensation|salary)|expected (compensation|salary|pay)/, maxLen: 160 },
   { key: "howHeard", re: /how did you (hear|find|learn)|hear about (us|this)|^source$/, maxLen: 120 },
@@ -45,11 +48,12 @@ const RULES: Rule[] = [
   { key: "website", re: /website|portfolio|personal (site|url)|other (url|link)/, maxLen: 60, kinds: TEXTISH },
   { key: "currentCompany", re: /current (company|employer)|^company$|^organization$|^employer$/, maxLen: 40 },
   { key: "currentTitle", re: /current (job )?title|current role|^title$/, maxLen: 40 },
+  { key: "officeLocation", re: /(location|office)s? (are you|you are|you're) applying (for|to)|which office|preferred office|office location/, maxLen: 60, kinds: ["select", "radio", "combobox"] },
   { key: "location", re: /^location|current location|^city|where are you (currently )?(located|based)/, maxLen: 60 },
   { key: "country", re: /^country( of residence)?$/, maxLen: 30 },
   { key: "school", re: /^school|university|college/, maxLen: 40 },
-  { key: "degree", re: /^degree/, maxLen: 40 },
-  { key: "discipline", re: /^(discipline|major|field of study|area of study)/, maxLen: 40 },
+  { key: "degree", re: /^degree|highest (level of )?(education|degree)|education(al)? (level|completed)|level of education/, maxLen: 40 },
+  { key: "discipline", re: /^discipline|\bmajor\b|field of study|area of study/, maxLen: 40 },
   { key: "yearsExperience", re: /years of (professional |relevant )?(software )?experience/, maxLen: 100, kinds: ["text", "select", "combobox"] },
 ];
 
@@ -134,6 +138,7 @@ function isRequired(el: Control, doc: Document, a: AtsAdapter): boolean {
 }
 
 function isHidden(el: Element, kind: ControlKind, a: AtsAdapter): boolean {
+  if (a.scanHidden?.(el)) return false;
   if (el.closest("[hidden], [aria-hidden='true']") || a.ignore(el)) return true;
   const s = el.ownerDocument.defaultView?.getComputedStyle(el as HTMLElement);
   if (s?.display === "none" || s?.visibility === "hidden") return true;
@@ -144,6 +149,8 @@ function isHidden(el: Element, kind: ControlKind, a: AtsAdapter): boolean {
 
 function isFilled(el: Control, a: AtsAdapter): boolean {
   if (el instanceof HTMLInputElement && el.type === "file") return (el.files?.length ?? 0) > 0;
+  const custom = customDriver(a, el);
+  if (custom) return custom.isFilled(el);
   if (el instanceof HTMLSelectElement) return el.selectedIndex > 0 || (el.value !== "" && el.options[0]?.value !== el.value);
   if (el.getAttribute("role") === "combobox") return driverFor(a, el).isFilled(el);
   return el.value.trim() !== "";
@@ -216,6 +223,18 @@ export function scanFields(root: ParentNode, doc: Document = document, a: AtsAda
     });
   }
   return out;
+}
+
+/** Choice controls the user must answer if a fill left them empty: a pick, not free text. */
+const CHOICE_KINDS: ControlKind[] = ["select", "radio", "checkbox", "combobox"];
+
+/**
+ * The side panel's "Needs you" list: unrecognized fields, plus required choice questions still
+ * empty (no profile value, an office that isn't the variant's, no matching option).
+ * Free-text questions are listed separately, for the answer engine.
+ */
+export function needsYou(fields: ScannedField[]): ScannedField[] {
+  return fields.filter((f) => !f.filled && (f.key === "unknown" || (f.required && f.key !== "question" && CHOICE_KINDS.includes(f.kind))));
 }
 
 export function findById(id: string, root: ParentNode = document): HTMLElement[] {

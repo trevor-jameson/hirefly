@@ -20,9 +20,10 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
   - `adapters/`: **everything that differs per job board.** One `AtsAdapter` per board (`greenhouse.ts`, `lever.ts`, `ashby.ts`, plus a `generic.ts` fallback), selected by hostname in `content.ts`. An adapter holds:
     - question container and label selectors
     - widget internals to ignore
-    - `WidgetDriver`s that detect, read and fill custom controls
+    - `WidgetDriver`s that detect, read and fill custom controls of any kind (a combobox, or a text input with a custom autocomplete); unmatched comboboxes fall back to the generic driver
+    - `scanHidden`: real controls a widget library hides (select2's `<select>`), scanned anyway
     - `combobox.ts`: the shared searchable-select algorithm (`searchSelect`), parameterized by `SelectOps` (how a widget opens, where its options live, how it shows a value).
-  - **Board-specific behavior goes in that board's adapter, never in the shared files,** so a fix for one board can't break another. Only Greenhouse is verified live. Lever and Ashby currently use the generic driver.
+  - **Board-specific behavior goes in that board's adapter, never in the shared files,** so a fix for one board can't break another. Greenhouse and Lever are verified live; Ashby uses the generic driver, unverified.
   - `ats.ts`: ATS public-API job metadata.
   - `content.ts`, `background.ts`, `sidepanel.ts`.
 - `data/` (**gitignored, personal**): `profile.yaml`, `resume_nyc/`, `resume_dc/`, `stories/`, `jobsearch.db`.
@@ -59,7 +60,11 @@ pnpm db:generate                         # after editing core/src/schema.ts
   - remote search (menu empty until typing): one query, 3 s
   - Tests assert these limits. Don't add per-candidate network waits.
 - jsdom lacks `CSS.escape` and `DataTransfer`; they're polyfilled in `packages/extension/test/setup.ts`. The combobox mocks in `fill.test.ts` model react-select blur and remote (geocoder) mode, and, for Greenhouse, opening on mouseup with the dial-code decoys present.
-- Fixtures: `greenhouse.html` and `lever.html` are pre-hydration HTML, so they lack client-rendered widgets. `greenhouse-hydrated-oddball.html` is the rendered DOM, captured with `"Google Chrome" --headless=new --user-data-dir=<tmp> --virtual-time-budget=8000 --dump-dom <url>`, and its scan output is snapshotted in `fields.test.ts`. Capture hydrated fixtures this way for each new board.
+- Lever quirks (`adapters/lever.ts`):
+  - "Current location" is a jQuery autocomplete: search fires on keydown (not input), a row is chosen on mousedown, and blur while the dropdown shows clears the text and the hidden `selectedLocation`. Filled = `selectedLocation` has a value. Query with the profile's "City, ST"; rows read "City, ST, USA".
+  - The university picker is select2: the real `<select>` is `aria-hidden`; set it natively and select2 follows.
+  - Lever parses an uploaded resume and fills only empty fields (e.g. current company).
+- Fixtures: `greenhouse.html` and `lever.html` are pre-hydration HTML, so they lack client-rendered widgets. `greenhouse-hydrated-oddball.html` and `lever-hydrated-wealthfront.html` are the rendered DOM, captured with `"Google Chrome" --headless=new --user-data-dir=<tmp> --virtual-time-budget=8000 --dump-dom <url>`, and its scan output is snapshotted in `fields.test.ts`. Capture hydrated fixtures this way, one per job board (not per company: every company on lever.co shares Lever's markup). Company-specific questions get small behavior tests instead.
 
 ## Status (2026-12-10)
 Done:
@@ -71,8 +76,10 @@ Live-tested by the user on Greenhouse (Oddball board, 2026-12-10):
 - Every field fills in under 2 s, including Location (City), Degree, the EEO lists and the race question revealed after Hispanic/Latino = No. See the "Extension conventions" section above.
 - Discipline wasn't on that form, so it hasn't been tested live.
 
+Lever (Wealthfront Backend Engineer, 2026-12-14): checked by Claude with a placeholder profile; 11 fields in under 1 s, including location, the select2 university picker, degree and major. Not yet manually tested by the user. "Which location are you applying for?" is auto-picked from the variant (`officeLocation`); when the posting has no office for that variant, it is left for the user.
+
 Open items:
-- Lever and Ashby have not been live-tested. Ashby yes/no button questions are unsupported.
+- Ashby has not been live-tested; its yes/no button questions are unsupported.
 - Phase 1 story-bank interview is paused; see `data/stories/_interview-log.md`. Drafts are thin until it's finished.
 - `data/profile.yaml` TODOs: work auth, sponsorship, salary, DC start date, howDidYouHear.
 - Not started:
