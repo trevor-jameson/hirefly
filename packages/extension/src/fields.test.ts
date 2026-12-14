@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { greenhouse, lever, type AtsAdapter } from "./adapters/index.js";
+import { ashby, greenhouse, lever, type AtsAdapter } from "./adapters/index.js";
 import { classify, needsYou, scanFields } from "./fields.js";
 import type { ScannedField } from "./types.js";
 
@@ -41,6 +41,9 @@ describe("classify", () => {
     ["Are you able to commute to our Arlington, VA office?", "select", "commute"],
     ["This role is based in Austin. Would you be able to work from the office 3 days a week?", "radio", "commute"],
     ["Where are you based?", "text", "location"], // not a commute question
+    ["Will you require relocation assistance?", "radio", "unknown"],
+    ["Have you ever worked at a Series A-C / early-stage company?", "checkbox", "earlyStage"],
+    ["Have you worked at a startup company before?", "radio", "earlyStage"],
     ["Which office are you applying to?", "radio", "officeLocation"],
     ["Location", "combobox", "location"],
     ["Describe a major project you led and the trade-offs you made", "textarea", "question"],
@@ -158,7 +161,7 @@ describe("lever hydrated fixture (Wealthfront, captured live 2026-12-14)", () =>
         "discipline | text | req | What was your major field of study?",
         "school | select | req | What university did you attend?",
         "unknown | radio | req | Would you be able to interview in Java?",
-        "unknown | checkbox | opt | While we support remote work, many of our team members enjoy the option to collaborate in person in Palo Alto, San Francisco, New York or Seattle. Would you be open to relocating to any of these locations?",
+        "relocate | checkbox | opt | While we support remote work, many of our team members enjoy the option to collaborate in person in Palo Alto, San Francisco, New York or Seattle. Would you be open to relocating to any of these locations?",
         "eeoGender | select | opt | Gender",
         "eeoRace | select | opt | Race",
         "eeoVeteran | select | opt | Veteran status",
@@ -181,5 +184,32 @@ describe("needsYou", () => {
       f({ label: "required text", key: "phone", kind: "text", required: true }),
     ];
     expect(needsYou(fields).map((x) => x.label)).toEqual(["unknown text", "required commute radio", "required howHeard select", "required combobox"]);
+  });
+});
+
+describe("ashby hydrated fixture (Method, captured live 2026-12-14)", () => {
+  it("scans every question with the expected key, kind and required flag", () => {
+    const rows = scanFixture("ashby-hydrated-method", ashby).map((f) => `${f.key} | ${f.kind} | ${f.required ? "req" : "opt"} | ${f.label.slice(0, 80)}`);
+    expect(rows).toMatchInlineSnapshot(`
+      [
+        "fullName | text | req | Name",
+        "email | text | req | Email",
+        "phone | text | req | Phone Number",
+        "resume | file | req | Resume",
+        "relocate | checkbox | req | For most of our roles, we are not open to full-time remote. We expect this role ",
+        "earlyStage | checkbox | req | Have you ever worked at a Series A-C / early-stage company?",
+        "howHeard | text | opt | How did you hear about us?",
+        "linkedin | text | req | LinkedIn URL",
+        "website | text | opt | Website or Portfolio URL",
+        "github | text | opt | Github URL",
+        "workAuth | radio | req | Are you legally authorized to work in the United States?",
+        "sponsorship | radio | req | Will you now or in the future require sponsorship for employment visa status (e.",
+        "question | textarea | opt | Anything else you'd like us to know?",
+        "eeoGender | radio | opt | Gender",
+        "eeoRace | radio | opt | Race",
+        "eeoVeteran | radio | opt | Veteran Status",
+        "unknown | checkbox | opt | I agree",
+      ]
+    `);
   });
 });

@@ -33,6 +33,9 @@ export interface AtsAdapter {
   ignore(el: Element): boolean;
   /** Real controls a widget library hides visually (select2's <select>); scanned despite looking hidden. */
   scanHidden?(el: Element): boolean;
+  /** The element holding one radio/checkbox question's options, where they don't share a name
+   * (Ashby names each checkbox after its own option). Default: group by name. */
+  choiceGroup?(el: Element): Element | null;
   /** Tried in order on every control; the first whose detect() matches operates it. Unmatched
    * comboboxes fall back to the generic searchable-select driver; other kinds use the built-in setters. */
   widgets: WidgetDriver[];

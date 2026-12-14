@@ -5,6 +5,7 @@ import { searchQueries } from "./adapters/combobox.js";
 import { genericSelect } from "./adapters/generic.js";
 import { greenhouseSelect } from "./adapters/greenhouse.js";
 import { lever } from "./adapters/lever.js";
+import { ashby } from "./adapters/ashby.js";
 import { OFFICE, candidates, salaryFor, degreeCandidates, fillFields, fillForm, locationCandidates, matchOption } from "./fill.js";
 import type { FlatProfile } from "./types.js";
 
@@ -97,6 +98,7 @@ const profile: FlatProfile = {
   currentCompany: "Engines Inc",
   currentTitle: "Senior Software Engineer",
   yearsExperience: 8,
+  earlyStageExperience: true,
   education: null,
   workAuth: { authorizedUS: true, requiresSponsorship: false },
   compExpectation: { nyc: null, dc: null },
@@ -432,9 +434,10 @@ describe("text boxes asking yes/no and pay (Lever, 2026-12-14)", () => {
     document.body.innerHTML = `<form>
       <label for="s">Do you now or in the future require sponsorship to work in the United States?</label><input id="s">
       <label for="c">What is your expected compensation range?</label><input id="c">
+      <label for="r">Are you willing to relocate?</label><input id="r">
       <label for="n">Desired salary</label><input id="n" type="number"></form>`;
     await fillFields(scanFields(document.body, document), p, "nyc", null);
-    expect([val("s"), val("c"), val("n")]).toEqual(["No", "180000 - 220000", "200000"]);
+    expect([val("s"), val("c"), val("r"), val("n")]).toEqual(["No", "180000 - 220000", "Yes", "200000"]);
   });
   it("leaves pay blank when the variant has none", async () => {
     document.body.innerHTML = `<form><label for="c">Expected salary</label><input id="c"></form>`;
@@ -454,6 +457,73 @@ describe("text boxes asking yes/no and pay (Lever, 2026-12-14)", () => {
     expect(salaryFor(comp, "Salary", input('pattern="[0-9]*"'))).toBe("200000");
     expect(salaryFor(comp, "What is your expected compensation range?", input(""))).toBe("180000 - 220000");
     expect(salaryFor(null, "Salary")).toBeNull();
+  });
+});
+
+/** Ashby markup and behavior from the live Method form (2026-12-14). */
+describe("ashby widgets on an Ashby-shaped page", () => {
+  function mount() {
+    document.body.innerHTML = `<form>
+      <div class="ashby-application-form-autofill-uploader"><input type="file"></div>
+      <div class="ashby-application-form-field-entry"><fieldset class="_fieldEntry_x ashby-application-form-input-checkbox-group">
+        <label class="_required_x ashby-application-form-question-title" for="q1">We expect this role to sit at one of the listed locations. Are you currently commutable distance or interested in relocating to one of these locations?</label>
+        <div><input type="checkbox" id="q1-0" name="Currently located in one of the listed cities"><label for="q1-0">Currently located in one of the listed cities</label></div>
+        <div><input type="checkbox" id="q1-1" name="Open to relocating to a city on the job description"><label for="q1-1">Open to relocating to a city on the job description</label></div>
+        <div><input type="checkbox" id="q1-2" name="Only considering remote"><label for="q1-2">Only considering remote / won't consider relocation</label></div>
+      </fieldset></div>
+      <div class="_fieldEntry_x ashby-application-form-field-entry">
+        <label class="_required_x ashby-application-form-question-title" for="q2">Have you ever worked at a Series A-C / early-stage company?</label>
+        <div class="ashby-application-form-input-yesno">
+          <button type="button" aria-pressed="false">Yes</button><button type="button" aria-pressed="false">No</button>
+          <input type="checkbox" tabindex="-1" name="q2" style="display:none"></div></div>
+      <div class="ashby-application-form-field-entry"><fieldset class="_fieldEntry_x ashby-application-form-input-radio-group">
+        <label class="_required_x ashby-application-form-question-title" for="q3">Are you legally authorized to work in the United States?</label>
+        <div><input type="radio" id="q3-0" name="q3"><label for="q3-0">Yes </label></div>
+        <div><input type="radio" id="q3-1" name="q3"><label for="q3-1">No</label></div></fieldset></div>
+      <div class="ashby-application-form-field-entry"><fieldset class="_fieldEntry_x ashby-application-form-input-radio-group">
+        <label class="ashby-application-form-question-title" for="g">Gender</label>
+        <div><input type="radio" id="g-0" name="g"><label for="g-0">Male</label></div>
+        <div><input type="radio" id="g-1" name="g"><label for="g-1">Female</label></div></fieldset></div>
+    </form>`;
+    const box = document.querySelector(".ashby-application-form-input-yesno")!;
+    box.querySelectorAll("button").forEach((b, i, all) =>
+      b.addEventListener("click", () => {
+        all.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        box.querySelector("input")!.checked = i === 0;
+      }),
+    );
+  }
+  const checked = (id: string) => (document.getElementById(id) as HTMLInputElement).checked;
+
+  it("labels option groups by the question title and skips the autofill uploader", () => {
+    mount();
+    const rows = scanFields(document.body, document, ashby).map((f) => `${f.key} | ${f.kind} | ${f.required ? "req" : "opt"} | ${f.options?.length}`);
+    expect(rows).toEqual(["relocate | checkbox | req | 3", "earlyStage | checkbox | req | 1", "workAuth | radio | req | 2", "eeoGender | radio | opt | 2"]);
+  });
+
+  it("answers relocation, the yes/no buttons, work authorization and gender", async () => {
+    mount();
+    const report = await fillFields(scanFields(document.body, document, ashby), profile, "nyc", null, document, ashby);
+    expect([checked("q1-0"), checked("q1-1"), checked("q1-2")]).toEqual([false, true, false]);
+    expect(Array.from(document.querySelectorAll("button")).map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+    expect(checked("q3-0")).toBe(true);
+    expect(checked("g-0")).toBe(true);
+    expect(report.filled.map((f) => f.key)).toEqual(["relocate", "earlyStage", "workAuth", "eeoGender"]);
+    // A pressed button counts as answered, so a second fill leaves it alone.
+    expect(scanFields(document.body, document, ashby)[1]!.filled).toBe(true);
+  });
+
+  it("picks the variant's city from a relocation city list (Lever, Wealthfront)", async () => {
+    document.body.innerHTML = `<form><fieldset><legend>Many of our team members collaborate in person in Palo Alto, New York or Seattle. Would you be open to relocating to any of these locations?</legend>
+      ${["Palo Alto", "New York", "Seattle", "Not Interested"].map((o, i) => `<label><input type="checkbox" name="r" value="${i}">${o}</label>`).join("")}</fieldset></form>`;
+    await fillFields(scanFields(document.body, document), profile, "nyc", null);
+    expect(Array.from(document.querySelectorAll<HTMLInputElement>("input")).map((x) => x.checked)).toEqual([false, true, false, false]);
+  });
+
+  it("presses No when the profile says no", async () => {
+    mount();
+    await fillFields(scanFields(document.body, document, ashby), { ...profile, earlyStageExperience: false }, "nyc", null, document, ashby);
+    expect(Array.from(document.querySelectorAll("button")).map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
   });
 });
 

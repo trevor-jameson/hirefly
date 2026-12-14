@@ -35,6 +35,8 @@ export const ProfileSchema = z.object({
   currentCompany: z.string().nullable(),
   currentTitle: z.string().nullable(),
   yearsExperience: z.number().nullable(),
+  /** "Have you worked at a Series A-C / early-stage company?" */
+  earlyStageExperience: z.boolean().nullable(),
   education: z.object({ school: z.string(), degree: z.string(), field: z.string(), year: z.string() }).nullable(),
   workAuth: z.object({
     authorizedUS: z.boolean().nullable(),

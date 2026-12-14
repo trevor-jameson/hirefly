@@ -1,7 +1,7 @@
 /** Option matching shared by every ATS: profile answers → the option a form offers. */
 
 /** A profile answer. A list means "acceptable answers in priority order"; the first one a form offers wins. */
-export type Want = string | boolean | string[];
+export type Want = string | boolean | (string | boolean)[];
 
 /** Candidates in priority order. Empty/blank entries are dropped. */
 export function candidates(want: Want): (string | boolean)[] {

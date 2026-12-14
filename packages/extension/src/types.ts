@@ -9,7 +9,7 @@ export type FieldKey =
   | "resume" | "coverLetter"
   | "workAuth" | "sponsorship" | "relocate" | "commute" | "startDate" | "salary" | "howHeard"
   | "eeoGender" | "eeoRace" | "eeoHispanic" | "eeoVeteran" | "eeoDisability"
-  | "school" | "degree" | "discipline" | "yearsExperience"
+  | "school" | "degree" | "discipline" | "yearsExperience" | "earlyStage"
   | "question" // free text → drafted by the answer engine
   | "unknown"; // something we can't classify: user fills it
 
@@ -50,6 +50,7 @@ export interface FlatProfile {
   currentCompany: string | null;
   currentTitle: string | null;
   yearsExperience: number | null;
+  earlyStageExperience: boolean | null;
   education: { school: string; degree: string; field: string; year: string } | null;
   workAuth: { authorizedUS: boolean | null; requiresSponsorship: boolean | null };
   compExpectation: { nyc: Comp | null; dc: Comp | null };

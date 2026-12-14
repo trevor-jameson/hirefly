@@ -21,9 +21,10 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
     - question container and label selectors
     - widget internals to ignore
     - `WidgetDriver`s that detect, read and fill custom controls of any kind (a combobox, or a text input with a custom autocomplete); unmatched comboboxes fall back to the generic driver
-    - `scanHidden`: real controls a widget library hides (select2's `<select>`), scanned anyway
+    - `scanHidden`: real controls a widget library hides (select2's `<select>`, Ashby's yes/no checkbox), scanned anyway
+    - `choiceGroup`: the element holding one radio/checkbox question, when options don't share a `name` (Ashby)
     - `combobox.ts`: the shared searchable-select algorithm (`searchSelect`), parameterized by `SelectOps` (how a widget opens, where its options live, how it shows a value).
-  - **Board-specific behavior goes in that board's adapter, never in the shared files,** so a fix for one board can't break another. Greenhouse and Lever are verified live; Ashby uses the generic driver, unverified.
+  - **Board-specific behavior goes in that board's adapter, never in the shared files,** so a fix for one board can't break another. Greenhouse, Lever and Ashby are all verified live.
   - `ats.ts`: ATS public-API job metadata.
   - `content.ts`, `background.ts`, `sidepanel.ts`.
 - `data/` (**gitignored, personal**): `profile.yaml`, `resume_nyc/`, `resume_dc/`, `stories/`, `jobsearch.db`.
@@ -64,9 +65,25 @@ pnpm db:generate                         # after editing core/src/schema.ts
   - "Current location" is a jQuery autocomplete: search fires on keydown (not input), a row is chosen on mousedown, and blur while the dropdown shows clears the text and the hidden `selectedLocation`. Filled = `selectedLocation` has a value. Query with the profile's "City, ST"; rows read "City, ST, USA".
   - The university picker is select2: the real `<select>` is `aria-hidden`; set it natively and select2 follows.
   - Lever parses an uploaded resume and fills only empty fields (e.g. current company).
-- Fixtures: `greenhouse.html` and `lever.html` are pre-hydration HTML, so they lack client-rendered widgets. `greenhouse-hydrated-oddball.html` and `lever-hydrated-wealthfront.html` are the rendered DOM, captured with `"Google Chrome" --headless=new --user-data-dir=<tmp> --virtual-time-budget=8000 --dump-dom <url>`, and its scan output is snapshotted in `fields.test.ts`. Capture hydrated fixtures this way, one per job board (not per company: every company on lever.co shares Lever's markup). Company-specific questions get small behavior tests instead.
+- Ashby quirks (`adapters/ashby.ts`):
+  - Radio/checkbox option `<label for>`s are the option text; the question title is `.ashby-application-form-question-title`. Option labels are never used as the question label.
+  - Checkbox-group options each have their own `name`; grouped by `.ashby-application-form-input-checkbox-group`.
+  - Yes/no questions are two `<button aria-pressed>` over a `display:none` checkbox; a click selects.
+  - The "Autofill from resume" uploader is ignored: it is not the application's resume field, and an upload there starts Ashby's resume parse (whether that overwrites filled fields is untested).
+- Fixtures: `greenhouse.html` and `lever.html` are pre-hydration HTML, so they lack client-rendered widgets. `greenhouse-hydrated-oddball.html`, `lever-hydrated-wealthfront.html` and `ashby-hydrated-method.html` are the rendered DOM, captured with `"Google Chrome" --headless=new --user-data-dir=<tmp> --virtual-time-budget=8000 --dump-dom <url>`, and its scan output is snapshotted in `fields.test.ts`. Capture hydrated fixtures this way, one per job board (not per company: every company on lever.co shares Lever's markup). Company-specific questions get small behavior tests instead.
 
-## Status (2026-12-10)
+## Workflow for extension changes
+How a board fix gets made and verified (the user expects this loop):
+1. Reproduce on the live form in the built-in browser. Probe widgets with small scripts: what event opens, selects, clears.
+2. Board-specific fixes go in that board's adapter; shared classification (`fields.ts` RULES) and values (`fill.ts` `valueFor`) are shared.
+3. Tests: behavior mocks that copy the live widget's real event handling (a lenient mock once let a broken fix pass), plus the board's hydrated-fixture snapshot. Confirm new tests fail on the old code: `git stash push -- <src files>`, run, `git stash pop`.
+4. Live check: bundle the sources (`packages/extension/node_modules/.bin/esbuild <entry exporting scanFields, fillForm, the adapter> --bundle --format=iife --global-name=CJS --minify`), paste into the page via the browser's JS tool, and run `fillForm` with a **placeholder profile** (Ada Lovelace, ada@example.com, 555-0100, "Boston, MA"). Never the user's real details on third-party pages. Never submit; reload the page afterwards.
+5. `pnpm test`, `pnpm typecheck`, `pnpm --filter @cjs/extension build`. The user then reloads the extension, restarts `pnpm service` if `data/profile.yaml` changed, and tests by hand.
+6. Commit only when the user says so. Known-good states are tagged per board: `greenhouse-working`, `lever-working`.
+
+## Status (2026-12-14)
+Ashby support is committed, but the user hasn't re-tested it by hand on https://jobs.ashbyhq.com/method/235d2407-b51e-4dcb-b12f-e334af875555/application yet. After their OK, offer an `ashby-working` tag.
+
 Done:
 - Phase 0: scaffold
 - Phase 2: answer engine
@@ -76,10 +93,11 @@ Live-tested by the user on Greenhouse (Oddball board, 2026-12-10):
 - Every field fills in under 2 s, including Location (City), Degree, the EEO lists and the race question revealed after Hispanic/Latino = No. See the "Extension conventions" section above.
 - Discipline wasn't on that form, so it hasn't been tested live.
 
-Lever (Wealthfront Backend Engineer, 2026-12-14): checked by Claude with a placeholder profile; 11 fields in under 1 s, including location, the select2 university picker, degree and major. Not yet manually tested by the user. "Which location are you applying for?" is auto-picked from the variant (`officeLocation`); when the posting has no office for that variant, it is left for the user.
+Ashby (Method Senior Software Engineer, 2026-12-14): checked by Claude with a placeholder profile; every profile-backed question fills in under 0.3 s, including the relocation checkbox group, work authorization, sponsorship and EEO radios. The yes/no buttons were verified by hand on the live page and in tests.
+
+Lever (Wealthfront Backend Engineer, 2026-12-14): checked by Claude with a placeholder profile; 11 fields in under 1 s, including location, the select2 university picker, degree and major. Smoke-tested by the user on Ro. "Which location are you applying for?" is auto-picked from the variant (`officeLocation`); when the posting has no office for that variant, it is left for the user.
 
 Open items:
-- Ashby has not been live-tested; its yes/no button questions are unsupported.
 - Phase 1 story-bank interview is paused; see `data/stories/_interview-log.md`. Drafts are thin until it's finished.
 - `data/profile.yaml` TODOs: DC salary, DC start date, howDidYouHear. Salary is `{ range, single }` per variant: free-text fields get the range, number-only fields the single figure.
 - Not started:

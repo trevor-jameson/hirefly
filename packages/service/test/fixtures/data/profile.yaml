@@ -5,6 +5,7 @@ links: { linkedin: https://linkedin.com/in/test, github: null, website: null }
 currentCompany: Acme
 currentTitle: Senior Software Engineer
 yearsExperience: 8
+earlyStageExperience: null
 education: null
 workAuth: { authorizedUS: true, requiresSponsorship: false }
 compExpectation: { nyc: { range: "100000 - 120000", single: 110000 }, dc: null }

@@ -97,7 +97,10 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc", l
     case "country": return ["United States +1", "United States", "United States of America"];
     case "workAuth": return p.workAuth.authorizedUS;
     case "sponsorship": return p.workAuth.requiresSponsorship;
-    case "relocate": return p.willingToRelocate;
+    // Checkbox lists word it as a statement ("Open to relocating to a city on the job description")
+    // or list cities ("Palo Alto / New York / Seattle / Not Interested"): then pick the variant's.
+    case "relocate":
+      return p.willingToRelocate ? [true, "Open to relocating", "Willing to relocate", "Open to relocation", ...OFFICE[variant]] : p.willingToRelocate;
     // Yes only for the office the variant targets; any other city is the user's call.
     case "commute": return OFFICE_AREA[variant].test(label) ? true : null;
     case "startDate": return p.startDate;
@@ -111,6 +114,7 @@ export function valueFor(key: FieldKey, p: FlatProfile, variant: "nyc" | "dc", l
     case "school": return p.education?.school ?? null;
     case "degree": return degreeCandidates(p.education?.degree);
     case "discipline": return p.education?.field ?? null;
+    case "earlyStage": return p.earlyStageExperience;
     case "yearsExperience": return p.yearsExperience == null ? null : String(p.yearsExperience);
     default: return null;
   }
@@ -199,7 +203,7 @@ export async function fillFields(
         {
           // Yes/no answers typed into a text box ("Do you require sponsorship?" → "No").
           const c = candidates(v);
-          const text = c.find((x): x is string => typeof x === "string") ?? (typeof c[0] === "boolean" ? (c[0] ? "Yes" : "No") : undefined);
+          const text = typeof c[0] === "boolean" ? (c[0] ? "Yes" : "No") : c.find((x): x is string => typeof x === "string");
           if (text === undefined) skip(f, "no text value");
           else {
             setNativeValue(els[0] as HTMLInputElement, text);

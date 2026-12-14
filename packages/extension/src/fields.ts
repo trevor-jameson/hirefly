@@ -24,7 +24,9 @@ const RULES: Rule[] = [
   { key: "resume", re: /resume|\bcv\b/, kinds: ["file"] },
   { key: "sponsorship", re: /sponsor/ },
   { key: "workAuth", re: /authori[sz]ed to work|legally (authorized|eligible|able) to work|work authori[sz]ation|right to work|eligible to work/ },
-  { key: "relocate", re: /relocat/, maxLen: 100 },
+  { key: "relocate", re: /^(?!.*(assistance|package|reimburs|stipend)).*relocat/, maxLen: 100 },
+  // Choice questions may run long: "…Are you currently commutable distance or interested in relocating to one of these locations?"
+  { key: "relocate", re: /^(?!.*(assistance|package|reimburs|stipend)).*relocat/, maxLen: 300, kinds: ["radio", "select", "checkbox", "combobox"] },
   // "This position is based in NYC. Are you … able to commute into the NYC office 2x a week?" Postings word
   // this freely; fill.ts answers only when the label names the variant's city.
   { key: "commute", re: /commut|\bbased (in|out of)\b.*\b(able|willing|open) to\b|\bbased (in|out of)\b.*\b(can|could|would) you\b/, kinds: ["radio", "select", "combobox"] },
@@ -54,6 +56,7 @@ const RULES: Rule[] = [
   { key: "school", re: /^school|university|college/, maxLen: 40 },
   { key: "degree", re: /^degree|highest (level of )?(education|degree)|education(al)? (level|completed)|level of education/, maxLen: 40 },
   { key: "discipline", re: /^discipline|\bmajor\b|field of study|area of study/, maxLen: 40 },
+  { key: "earlyStage", re: /series [a-e]\b|early[- ]stage (company|startup)|start-?up (company|experience|environment)|worked (at|for) an? (early[- ]stage )?start-?up/, maxLen: 120, kinds: ["radio", "select", "checkbox", "combobox"] },
   { key: "yearsExperience", re: /years of (professional |relevant )?(software )?experience/, maxLen: 100, kinds: ["text", "select", "combobox"] },
 ];
 
@@ -98,15 +101,13 @@ export function labelFor(el: Control, doc: Document, a: AtsAdapter): string {
     const t = by.split(/\s+/).map((id) => text(doc.getElementById(id))).join(" ").trim();
     if (t) return t;
   }
-  if (el.id) {
-    const l = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-    if (l && text(l)) return text(l);
-  }
+  // Radios/checkboxes: the group question lives on the container, not the option label.
+  const isOption = el instanceof HTMLInputElement && (el.type === "radio" || el.type === "checkbox");
+  const forLabel = el.id ? doc.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
+  if (!isOption && forLabel && text(forLabel)) return text(forLabel);
   // ATS-specific question titles are cleaner than a wrapping <label> (Lever wraps input + helper text).
   const specific = a.specificLabels ? el.closest(a.containers)?.querySelector(a.specificLabels) : null;
   if (specific && text(specific)) return text(specific);
-  // Radios/checkboxes: the group question lives on the container, not the option label.
-  const isOption = el instanceof HTMLInputElement && (el.type === "radio" || el.type === "checkbox");
   if (!isOption) {
     const wrap = el.closest("label");
     if (wrap && text(wrap)) return text(wrap);
@@ -116,6 +117,8 @@ export function labelFor(el: Control, doc: Document, a: AtsAdapter): string {
     const l = box.querySelector(a.containerLabels);
     if (l && text(l)) return text(l);
   }
+  // A lone checkbox ("I agree") is labeled by its own <label for>.
+  if (forLabel && text(forLabel)) return text(forLabel);
   return cleanLabel(el.getAttribute("aria-label") ?? el.getAttribute("placeholder") ?? el.getAttribute("name") ?? "");
 }
 
@@ -177,21 +180,27 @@ function stamp(el: Element): string {
 export function scanFields(root: ParentNode, doc: Document = document, a: AtsAdapter = adapterFor(doc.location?.hostname ?? "")): ScannedField[] {
   const out: ScannedField[] = [];
   const seenGroups = new Set<string>();
+  const seenGroupEls = new Set<Element>();
   const controls = Array.from(root.querySelectorAll<Control>("input, textarea, select"));
 
   for (const el of controls) {
     const kind = kindOf(el);
     if (!kind) continue;
-    // File inputs are routinely visually hidden behind "Attach" buttons; keep them.
-    if (kind !== "file" && isHidden(el, kind, a)) continue;
+    // File inputs are routinely visually hidden behind "Attach" buttons; keep them unless ignored.
+    if (kind === "file" ? a.ignore(el) : isHidden(el, kind, a)) continue;
 
     if (kind === "radio" || kind === "checkbox") {
       const name = el.getAttribute("name");
-      const groupKey = name ? `${kind}:${name}` : null;
+      const group = a.choiceGroup?.(el) ?? null;
+      if (group && seenGroupEls.has(group)) continue;
+      const groupKey = !group && name ? `${kind}:${name}` : null;
       if (groupKey && seenGroups.has(groupKey)) continue;
-      const members = name
-        ? Array.from(root.querySelectorAll<HTMLInputElement>(`input[type="${kind}"][name="${CSS.escape(name)}"]`))
-        : [el as HTMLInputElement];
+      const members = group
+        ? Array.from(group.querySelectorAll<HTMLInputElement>(`input[type="${kind}"]`))
+        : name
+          ? Array.from(root.querySelectorAll<HTMLInputElement>(`input[type="${kind}"][name="${CSS.escape(name)}"]`))
+          : [el as HTMLInputElement];
+      if (group) seenGroupEls.add(group);
       if (groupKey) seenGroups.add(groupKey);
       const groupId = stamp(members[0]!);
       members.forEach((m) => m.setAttribute(ATTR, groupId));
@@ -203,7 +212,7 @@ export function scanFields(root: ParentNode, doc: Document = document, a: AtsAda
         label,
         required: isRequired(el, doc, a),
         options: members.map((m) => optionLabel(m, doc)),
-        filled: members.some((m) => m.checked),
+        filled: customDriver(a, el)?.isFilled(el) ?? members.some((m) => m.checked),
       });
       continue;
     }
