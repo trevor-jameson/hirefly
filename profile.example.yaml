@@ -1,0 +1,61 @@
+# Template for data/profile.yaml (gitignored). Copy it there and fill it in:
+#   cp profile.example.yaml data/profile.yaml
+# Schema: packages/core/src/profile.ts. null = unknown; the extension leaves that field for you.
+
+name:
+  first: ""
+  last: ""
+  preferred: null
+  middleInitial: null
+email: ""
+phone: ""
+links:
+  linkedin: null
+  github: null
+  website: null
+
+currentCompany: null
+currentTitle: null
+yearsExperience: null
+# "Have you worked at an early-stage (Series A–C) company?"
+earlyStageExperience: null
+
+# null, or: { school: "", degree: "", field: "", year: "" }
+education: null
+
+workAuth:
+  authorizedUS: null
+  requiresSponsorship: null
+
+# Per variant: null, or { range: "<free-text range>", single: <number> }.
+# Free-text fields get `range`; number-only fields get `single`.
+compExpectation:
+  nyc: null
+  dc: null
+
+# null = leave for you. A string, or a priority-ordered list of acceptable
+# option texts, e.g. gender: ["Male", "Man"].
+eeo:
+  gender: null
+  race: null
+  hispanicLatino: null
+  veteran: null
+  disability: null
+
+howDidYouHear: null
+
+# Chosen per posting by location (NYC default; DC when the posting is DC-area).
+# resumeFile is relative to data/.
+variants:
+  nyc:
+    location: ""
+    resumeFile: resume_nyc/
+    willingToRelocate: null
+    relocationNote: null
+    startDate: null
+  dc:
+    location: ""
+    resumeFile: resume_dc/
+    willingToRelocate: null
+    relocationNote: null
+    startDate: null
