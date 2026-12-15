@@ -77,6 +77,16 @@ export function buildArgs(opts: LlmOptions<z.ZodType>): string[] {
   return args;
 }
 
+/**
+ * claude.ai connectors connect asynchronously by default, so a headless turn can start before
+ * Gmail's tools exist and the model silently answers without them. Block until they're connected.
+ */
+export function buildEnv(opts: Pick<LlmOptions<z.ZodType>, "tools">): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_ENTRYPOINT: "cjs-service" };
+  if (opts.tools === "connectors") env.MCP_CONNECTION_NONBLOCKING = "false";
+  return env;
+}
+
 const ResultEnvelope = z.object({
   is_error: z.boolean(),
   structured_output: z.unknown().optional(),
@@ -86,11 +96,11 @@ const ResultEnvelope = z.object({
   subtype: z.string().optional(),
 });
 
-function runOnce(args: string[], prompt: string, timeoutMs: number): Promise<string> {
+function runOnce(args: string[], prompt: string, timeoutMs: number, env: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.env.CJS_CLAUDE_BIN ?? "claude", args, {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "cjs-service" },
+      env,
     });
     let out = "";
     let err = "";
@@ -115,6 +125,7 @@ function runOnce(args: string[], prompt: string, timeoutMs: number): Promise<str
 
 export async function llm<T extends z.ZodType>(opts: LlmOptions<T>): Promise<LlmResult<z.infer<T>>> {
   const args = buildArgs(opts);
+  const childEnv = buildEnv(opts);
   const retries = opts.retries ?? 2;
   const timeoutMs = opts.timeoutMs ?? 120_000;
   let lastErr: unknown;
@@ -122,7 +133,7 @@ export async function llm<T extends z.ZodType>(opts: LlmOptions<T>): Promise<Llm
   for (let attempt = 0; attempt <= retries; attempt++) {
     await acquire();
     try {
-      const raw = await runOnce(args, opts.prompt, timeoutMs);
+      const raw = await runOnce(args, opts.prompt, timeoutMs, childEnv);
       const env = ResultEnvelope.parse(JSON.parse(raw));
       if (env.is_error) throw new LlmError(`claude returned error (${env.subtype})`, env.result);
       const parsed = opts.schema.safeParse(env.structured_output);

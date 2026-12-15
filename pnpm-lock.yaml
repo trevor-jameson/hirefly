@@ -43,6 +43,24 @@ importers:
         specifier: ^0.30.0
         version: 0.30.6
 
+  packages/discovery:
+    dependencies:
+      '@cjs/core':
+        specifier: workspace:*
+        version: link:../core
+      '@cjs/service':
+        specifier: workspace:*
+        version: link:../service
+      drizzle-orm:
+        specifier: ^0.38.4
+        version: 0.38.4(@types/better-sqlite3@7.6.13)(better-sqlite3@11.10.0)
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.1.0
+        version: 4.6.7
+
   packages/extension:
     devDependencies:
       '@types/chrome':

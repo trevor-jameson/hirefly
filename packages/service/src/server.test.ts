@@ -87,3 +87,31 @@ describe("routes", () => {
     expect(r.statusCode).toBe(400);
   });
 });
+
+describe("queue", () => {
+  it("lists triage-passed jobs not dismissed/applied, and updates status", async () => {
+    const { jobs } = await import("@cjs/core");
+    const db = openDb(":memory:");
+    const app = buildServer(db);
+    const row = (o: Record<string, unknown>) => ({ source: "linkedin_email", companyName: "W", title: "SWE", url: "u", dedupeKey: String(Math.random()), ...o });
+    db.insert(jobs).values([
+      row({ title: "keep", triage: "passed", status: "new" }),
+      row({ title: "queued", triage: "passed", status: "queued" }),
+      row({ title: "rejected", triage: "rejected", status: "new" }),
+      row({ title: "dismissed", triage: "passed", status: "dismissed" }),
+      row({ title: "pending", triage: "pending", status: "new" }),
+    ]).run();
+
+    const list = (await app.inject({ url: "/jobs/queue" })).json() as { id: number; title: string }[];
+    expect(list.map((j) => j.title).sort()).toEqual(["keep", "queued"]);
+
+    const keep = list.find((j) => j.title === "keep")!;
+    const r = await app.inject({ method: "POST", url: `/jobs/${keep.id}/status`, payload: { status: "dismissed" } });
+    expect(r.json()).toEqual({ id: keep.id, status: "dismissed" });
+    expect(((await app.inject({ url: "/jobs/queue" })).json() as unknown[]).length).toBe(1);
+
+    expect((await app.inject({ method: "POST", url: `/jobs/${keep.id}/status`, payload: { status: "applied" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/jobs/99999/status", payload: { status: "queued" } })).statusCode).toBe(404);
+    expect((await app.inject({ url: "/queue" })).headers["content-type"]).toMatch(/text\/html/);
+  });
+});

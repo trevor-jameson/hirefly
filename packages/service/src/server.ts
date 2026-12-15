@@ -17,6 +17,7 @@ import {
 import { llm, MODELS } from "./llm.js";
 import { AnswerRequest, ApproveRequest, approveAnswer, draftAnswer } from "./answer.js";
 import { resumePath } from "./context.js";
+import { registerQueue } from "./queue.js";
 
 export const PORT = Number(process.env.CJS_PORT ?? 4517);
 
@@ -117,6 +118,8 @@ export function buildServer(db: DB = openDb()) {
     db.update(jobs).set({ status: "applied" }).where(eq(jobs.id, jobId)).run();
     return { applicationId: row.id, jobId, duplicate: false };
   });
+
+  registerQueue(app, db);
 
   app.post("/llm/ping", async () =>
     llm({

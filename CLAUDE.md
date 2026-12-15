@@ -27,6 +27,11 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
   - **Board-specific behavior goes in that board's adapter, never in the shared files,** so a fix for one board can't break another. Greenhouse, Lever and Ashby are all verified live.
   - `ats.ts`: ATS public-API job metadata.
   - `content.ts`, `background.ts`, `sidepanel.ts`.
+- `packages/discovery`: the discovery cron (`pnpm discovery`). Pluggable `Source`s (`types.ts`) feed one pipeline (`run.ts`): dedupe (`dedupeKey`, or source + `externalId`) → `rules.ts` (title, metro, remote, comp floor, clearance text, blocklist; config in `config.ts`, overridable by `data/discovery.yaml`) → Haiku triage (`triage.ts`: defense/adtech by company name) → macOS notification. Rule rejects are stored as `rejected`, so repeat alerts aren't re-evaluated; a posting the model skips stays `pending` and is retried next run.
+  - Email sources: `sources/email.ts` (`emailSource(spec)`) has headless Claude search Gmail with the read-only connector tools and extract postings to a schema. Processed message ids go in `ingested_messages`; the mailbox is never modified. A new alert email only needs a spec (query, format notes, `normalize`).
+  - v1 source: LinkedIn job-alert emails only (`sources/linkedinEmail.ts`). Greenhouse, Lever and Ashby boards are deliberately **not** polled. Planned: a web-page aggregator source.
+  - Review UI: `/queue` in the service (`service/src/queue.ts`), a small Phase 8 slice.
+  - Schedule: `scripts/discovery-launchd.sh install [HH:MM ...]` (LaunchAgent; log at `data/logs/discovery.log`).
 - `data/` (**gitignored, personal**): `profile.yaml`, `resume_nyc/`, `resume_dc/`, `stories/`, `jobsearch.db`.
 
 ## Commands
@@ -37,9 +42,11 @@ pnpm typecheck
 pnpm service                             # dev server (tsx watch) on :4517
 pnpm --filter @cjs/extension build       # then reload the unpacked extension from packages/extension/dist
 pnpm db:generate                         # after editing core/src/schema.ts
+pnpm discovery [--dry-run] [--skip-triage] [--source <id>] [--no-notify]
 ```
 
 ## Rules
+- Headless connector calls need `MCP_CONNECTION_NONBLOCKING=false` (`buildEnv` in `llm.ts`). Without it, claude.ai connectors connect asynchronously, and the model answers before Gmail's tools exist: it returns an empty result with no error. Email sources also return `gmailAvailable`, and the run fails when it's false.
 - **Never edit the resume files** (`data/resume_*`). Suggest changes as text; the user applies them.
 - Never commit anything under `data/`. Test fixtures live in `packages/*/test/fixtures`.
 - Written answers never mention defense, government, clearance, or intelligence. This is enforced in `SYSTEM_PROMPT` in `service/src/answer.ts`.
@@ -82,7 +89,9 @@ How a board fix gets made and verified (the user expects this loop):
 6. Commit only when the user says so. Known-good states are tagged per board: `greenhouse-working`, `lever-working`.
 
 ## Status (2026-12-14)
-Ashby support is committed, but the user hasn't re-tested it by hand on https://jobs.ashbyhq.com/method/235d2407-b51e-4dcb-b12f-e334af875555/application yet. After their OK, offer an `ashby-working` tag.
+Ashby was verified by hand and tagged `ashby-working`.
+
+Phase 4 (discovery) is built but not yet committed. Its first live run on a real LinkedIn alert gave 6 postings: 5 passed and 1 was rejected (LiveRamp, adtech). `launchd` isn't installed yet: pick run times from when the alerts arrive.
 
 Done:
 - Phase 0: scaffold
@@ -101,7 +110,6 @@ Open items:
 - Phase 1 story-bank interview is paused; see `data/stories/_interview-log.md`. Drafts are thin until it's finished.
 - `data/profile.yaml` TODOs: DC salary, DC start date, howDidYouHear. Salary is `{ range, single }` per variant: free-text fields get the range, number-only fields the single figure.
 - Not started:
-  - Phase 4: discovery cron
   - Phase 5: Gmail status tracking (Google Calendar connector not yet authorized)
   - Phase 6: LinkedIn connections
   - Phase 7: interview prep
