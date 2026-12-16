@@ -29,7 +29,7 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
   - `content.ts`, `background.ts`, `sidepanel.ts`.
 - `packages/discovery`: the discovery cron (`pnpm discovery`). Pluggable `Source`s (`types.ts`) feed one pipeline (`run.ts`): dedupe (`dedupeKey`, or source + `externalId`) → `rules.ts` (title, metro, remote, comp floor, clearance text, blocklist; config in `config.ts`, overridable by `data/discovery.yaml`) → Haiku triage (`triage.ts`: defense/adtech by company name) → macOS notification. Rule rejects are stored as `rejected`, so repeat alerts aren't re-evaluated; a posting the model skips stays `pending` and is retried next run.
   - Email sources: `sources/email.ts` (`emailSource(spec)`) has headless Claude search Gmail with the read-only connector tools and extract postings to a schema. Processed message ids go in `ingested_messages`; the mailbox is never modified. A new alert email only needs a spec (query, format notes, `normalize`).
-  - v1 source: LinkedIn job-alert emails only (`sources/linkedinEmail.ts`). Greenhouse, Lever and Ashby boards are deliberately **not** polled. Planned: a web-page aggregator source.
+  - v1 source: LinkedIn job-alert emails only (`sources/linkedinEmail.ts`). Greenhouse, Lever and Ashby boards are deliberately **not** polled. Planned: web job-board sources (YC Work at a Startup, levels.fyi, stillhiring.today, Welcome to the Jungle, Jobanni); see Phase 4b in the plan.
   - Review UI: `/queue` in the service (`service/src/queue.ts`), a small Phase 8 slice.
   - Schedule: `scripts/discovery-launchd.sh install [HH:MM ...]` (LaunchAgent; log at `data/logs/discovery.log`).
 - `data/` (**gitignored, personal**): `profile.yaml`, `resume_nyc/`, `resume_dc/`, `stories/`, `jobsearch.db`.
