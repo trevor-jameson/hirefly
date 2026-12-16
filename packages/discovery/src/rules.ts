@@ -56,7 +56,7 @@ export function metroOf(location: string | null | undefined, cfg: DiscoveryConfi
 }
 
 export function applyRules(p: RawPosting, cfg: DiscoveryConfig): RuleResult {
-  const workMode = workModeOf(p.location);
+  const workMode = p.workMode ?? workModeOf(p.location);
   const metro = metroOf(p.location, cfg);
   const salary = parseSalary(p.salary);
   const base = { metro, workMode, salary };

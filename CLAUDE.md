@@ -27,17 +27,27 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
   - **Board-specific behavior goes in that board's adapter, never in the shared files,** so a fix for one board can't break another. Greenhouse, Lever and Ashby are all verified live.
   - `ats.ts`: ATS public-API job metadata.
   - `content.ts`, `background.ts`, `sidepanel.ts`.
-- `packages/discovery`: the discovery cron (`pnpm discovery`). Pluggable `Source`s (`types.ts`) feed one pipeline (`run.ts`): dedupe (`dedupeKey`, or source + `externalId`) → `rules.ts` (title, metro, remote, comp floor, clearance text, blocklist; config in `config.ts`, overridable by `data/discovery.yaml`) → Haiku triage (`triage.ts`: defense/adtech by company name) → macOS notification. Rule rejects are stored as `rejected`, so repeat alerts aren't re-evaluated; a posting the model skips stays `pending` and is retried next run.
+- `packages/discovery`: the discovery cron (`pnpm discovery`). Pluggable `Source`s (`types.ts`) feed one pipeline (`run.ts`): dedupe (`dedupeKey` = company | title | metro, or source + `externalId`) → `rules.ts` (title, metro, remote, comp floor, clearance text, blocklist; config in `config.ts`, overridable by `data/discovery.yaml`) → Haiku triage (`triage.ts`: defense/adtech by company name) → macOS notification. Rule rejects are stored as `rejected`, so repeat alerts aren't re-evaluated; a posting the model skips stays `pending` and is retried next run.
   - Email sources: `sources/email.ts` (`emailSource(spec)`) has headless Claude search Gmail with the read-only connector tools and extract postings to a schema. Processed message ids go in `ingested_messages`; the mailbox is never modified. A new alert email only needs a spec (query, format notes, `normalize`).
   - v1 source: LinkedIn job-alert emails only (`sources/linkedinEmail.ts`). Greenhouse, Lever and Ashby boards are deliberately **not** polled.
-  - Planned web job-board sources (Phase 4b in the plan) come in two kinds behind the same `Source` interface:
-    - **Pull**: boards that answer a plain request (stillhiring.today; Welcome to the Jungle if its data is reachable). The cron fetches them.
-    - **Push**: boards behind bot protection (Jobanni, YC Work at a Startup, levels.fyi). The collector extension posts their records to `POST /discovery/inbox` (`discovery_inbox` table); the board's `Source` drains unconsumed rows and `commit` marks them consumed.
+  - Web job-board sources (Phase 4b in the plan) come in two kinds behind the same `Source` interface:
+    - **Pull**: boards that answer a plain request (planned: stillhiring.today; Welcome to the Jungle if its data is reachable). The cron fetches them.
+    - **Push**: boards behind bot protection (Jobanni done; planned: YC Work at a Startup, levels.fyi). The collector extension posts raw records to `POST /discovery/inbox` (`service/src/inbox.ts`, `discovery_inbox` table). The board's source is `inboxSource(id, parse)` (`sources/inbox.ts`): it parses unconsumed rows, and `commit` marks them consumed (never on `--dry-run`). Consumed rows stay, so the inbox can tell the collector which jobs it already has.
+    - `sources/jobanni.ts`: recon notes, saved searches, and the record → posting mapping (target-metro workplaces only; `workMode` from `workplaceTypes`; salary ranges read from JD text by `salaryFromText` in `html.ts`, ignoring placeholders like "$0.01").
+  - Dedupe keys on the **metro** (`locationKey` in `core/src/normalize.ts`), because sources spell one location many ways. `METRO_PATTERNS` there is shared with the rules' defaults. Changing `dedupeKey` means bumping `DEDUPE_KEY_VERSION`: `openDb` then rekeys stored jobs once (newer collisions get `#<id>`).
+  - `RawPosting.workMode`, when a board states it, overrides the rules' guess from location text.
+  - `disabledSources` in `data/discovery.yaml` skips sources in a full run; `--source <id>` still runs one.
   - **Never circumvent bot protection**: no headless Chrome against a challenge, no borrowed cookies, no spoofed browsers. Such boards are push sources.
   - Review UI: `/queue` in the service (`service/src/queue.ts`), a small Phase 8 slice. Planned: saved searches per board (NYC + DC) as links, so the dashboard is the one place to find jobs.
   - Schedule: `scripts/discovery-launchd.sh install [HH:MM ...]` (LaunchAgent; log at `data/logs/discovery.log`).
-- `packages/collector` (planned): a separate MV3 extension that only collects jobs from push boards. **Kept apart from `packages/extension`**: no shared code or UI between finding jobs and filling them. No UI beyond a toolbar badge. One collector per board (`collectors/<board>.ts`), selected by hostname. A collector reads the page's job records, walks further pages in the user's session, stops at the first already-seen job or a page cap (~10), and posts to the inbox.
-  - Jobanni: Next.js; job records (id, title, companyName, workplaces, workplaceTypes, createdAt, direct ATS url, JD HTML) are in the page's RSC payload. 10 per page, newest first; `from` is the result **offset**, so saved searches start at `from=0`.
+- `packages/collector`: a separate MV3 extension that only collects jobs from push boards. **Kept apart from `packages/extension`**: no shared code or UI between finding jobs and filling them.
+  - **Runs only when the user clicks the toolbar button** (never on page load). Permissions are `activeTab` + `scripting`, so it has no standing access to any board. `background.ts` checks the tab against `collectors/index.ts`, injects `page.ts`, forwards each page's records to the service, and shows progress and the result on the badge (tooltip has details).
+  - `collect.ts`: the shared paging loop. It fetches pages same-origin from the user's tab, one at a time, 1.5 s apart, max 10 pages, pushing each page before the next. It stops at the first page with a job the inbox already has (boards list newest first) or an empty page. Tests assert these limits.
+  - One `Collector` per board in `collectors/<board>.ts` (`matches`, `pageUrl`, `extract`); its `id` must match the board's `inboxSource` id.
+  - `flight.ts`: reads a Next.js RSC ("flight") payload from server-rendered HTML. Rows can span `__next_f.push` chunks; `T<hex>,` text rows are measured in UTF-8 **bytes**; `"$<id>"` strings reference rows.
+  - Jobanni (`collectors/jobanni.ts`): the payload holds `{"total","jobs":[…]}`; `description`/`footer` are `$<id>` refs to JD HTML. 10 per page, newest first; `from` is the result **offset** (the collector always starts at 0).
+  - Fixtures: `test/fixtures/jobanni-search-nyc.html` is a real search page with JD text trimmed (row byte lengths recomputed); `jobanni-records-nyc.json` is what the collector extracts from it, and discovery's tests reuse it. The browser pane can't reach local servers, so capture fixtures by building them in the page and returning them through the JS tool.
+- Service origin check (`allowedOrigin` in `service/src/server.ts`): requests with no Origin, from localhost pages, or from **our two extension IDs** only; anything else gets 403 before routing. Both manifests carry a `key`, so the IDs are fixed: autofill `bfkckgjnepjmlhmfabhhcdlkcdljkkhc`, collector `lkljepoclaadfiaegehijbhjecelmbhg` (`CJS_EXTENSION_IDS` overrides). The private keys aren't kept; unpacked loading only needs the public `key`.
 - `data/` (**gitignored, personal**): `profile.yaml`, `resume_nyc/`, `resume_dc/`, `stories/`, `jobsearch.db`.
 
 ## Commands
@@ -47,6 +57,7 @@ pnpm test                                # vitest, all packages
 pnpm typecheck
 pnpm service                             # dev server (tsx watch) on :4517
 pnpm --filter @cjs/extension build       # then reload the unpacked extension from packages/extension/dist
+pnpm --filter @cjs/collector build       # then reload the unpacked collector from packages/collector/dist
 pnpm db:generate                         # after editing core/src/schema.ts
 pnpm discovery [--dry-run] [--skip-triage] [--source <id>] [--no-notify]
 ```
@@ -97,7 +108,7 @@ How a board fix gets made and verified (the user expects this loop):
 ## Status (2026-12-16)
 Ashby was verified by hand and tagged `ashby-working`.
 
-Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Phase 4b (web job boards) was planned on 2026-12-16 on branch `discovery-collector`: recon found Jobanni, YC Work at a Startup and levels.fyi block plain requests, so they become push sources fed by the new `packages/collector` extension; stillhiring.today (and maybe WTTJ) are pull sources. First board: Jobanni. Register each new `Source` in `packages/discovery/src/sources/index.ts`.
+Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Phase 4b (web job boards), branch `discovery-collector`, 2026-12-16: recon found Jobanni, YC Work at a Startup and levels.fyi block plain requests, so they're push sources fed by `packages/collector`; stillhiring.today (and maybe WTTJ) are pull sources. **Jobanni is built**: metro-based dedupe, inbox, collector, `jobanni` source. Checked by Claude in the browser pane on the live DC search (3 pages, all records parsed; offset reset to 0; ~1.7 s between pages; stopped at a known job), with the push to the service stubbed. Not yet tested by hand end to end (click → inbox → `pnpm discovery`). Next: the saved-searches dashboard slice, then the remaining boards. Register each new `Source` in `packages/discovery/src/sources/index.ts`. Gmail and Calendar access for Claude is revoked for now, so the LinkedIn email source fails; put `linkedin_email` in `disabledSources` until it's restored.
 
 Done:
 - Phase 0: scaffold

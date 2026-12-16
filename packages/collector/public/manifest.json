@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Job Search Collector (local)",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlp5BDf9zbz6VXxUmrikDI9hyPZclktH1AeygSzDySOsiMvOk/gwtZk3NDVYSwHDO9Z+X/Zgs7roN5MRMEKv5EwDHirZsz+Rw2qTHBa33Tzy5PuifMlR0vNPe/h/ZCUKzKoLyXs02QdqS+cxv7sEC7kBMVlnZh0YSGGv7q7s6iux/csL0OHJnf1TkDjbvHOwe3n7iIu0CUUq/IaaegBDAcGabBFTNFDQUUq1nX4J+VIHMfIbdrSINtaotmJNWahwj02d8mRQvks9jtIW92YY2uFXbhVyDBCa+/HUQnE2VtiSfehJJ3BynTcsv55d7ZqFdszBut+IDuEq6+thR8fqNqwIDAQAB",
+  "description": "On click, collects job postings from a supported job-board search page into the local job-search service. Separate from the autofill extension.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:4517/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Collect jobs from this page"
+  }
+}

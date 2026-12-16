@@ -17,9 +17,27 @@ import {
 import { llm, MODELS } from "./llm.js";
 import { AnswerRequest, ApproveRequest, approveAnswer, draftAnswer } from "./answer.js";
 import { resumePath } from "./context.js";
+import { registerInbox } from "./inbox.js";
 import { registerQueue } from "./queue.js";
 
 export const PORT = Number(process.env.CJS_PORT ?? 4517);
+
+/**
+ * Fixed IDs of our unpacked extensions (each manifest carries a `key`, so the ID doesn't depend on
+ * the folder it's loaded from): the autofill extension and the job collector.
+ * `CJS_EXTENSION_IDS` (comma-separated) replaces the list.
+ */
+export const EXTENSION_IDS = (process.env.CJS_EXTENSION_IDS ?? "bfkckgjnepjmlhmfabhhcdlkcdljkkhc,lkljepoclaadfiaegehijbhjecelmbhg")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+/** No Origin (curl, the CLI, same-origin GETs), one of our extensions, or a localhost page. */
+export function allowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (origin.startsWith("chrome-extension://")) return EXTENSION_IDS.includes(origin.slice("chrome-extension://".length));
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
 
 const Variant = z.enum(["nyc", "dc"]);
 const SOURCES_FROM_ATS = { greenhouse: "greenhouse", lever: "lever", ashby: "ashby" } as const;
@@ -62,10 +80,11 @@ export function upsertJob(db: DB, j: z.infer<typeof JobUpsert>): number {
 export function buildServer(db: DB = openDb()) {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 2 * 1024 * 1024 });
 
-  // Only the extension and local dashboard may call us.
-  app.register(cors, {
-    origin: (origin, cb) =>
-      cb(null, !origin || origin.startsWith("chrome-extension://") || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
+  // Only our extensions and the local dashboard may call us. CORS alone only hides responses, so a
+  // request from any other origin is refused before it reaches a route.
+  app.register(cors, { origin: (origin, cb) => cb(null, allowedOrigin(origin)) });
+  app.addHook("onRequest", async (req, reply) => {
+    if (!allowedOrigin(req.headers.origin)) return reply.status(403).send({ error: "origin not allowed" });
   });
 
   app.setErrorHandler((err: Error & { statusCode?: number; issues?: unknown }, _req, reply) => {
@@ -120,6 +139,7 @@ export function buildServer(db: DB = openDb()) {
   });
 
   registerQueue(app, db);
+  registerInbox(app, db);
 
   app.post("/llm/ping", async () =>
     llm({

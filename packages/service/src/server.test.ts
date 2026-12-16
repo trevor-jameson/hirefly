@@ -115,3 +115,37 @@ describe("queue", () => {
     expect((await app.inject({ url: "/queue" })).headers["content-type"]).toMatch(/text\/html/);
   });
 });
+
+describe("origin check", () => {
+  it("allows no origin, our extensions and localhost; refuses other extensions and sites", async () => {
+    const app = setup();
+    const get = (origin?: string) => app.inject({ url: "/health", headers: origin ? { origin } : {} }).then((r) => r.statusCode);
+    expect(await get()).toBe(200);
+    expect(await get("chrome-extension://bfkckgjnepjmlhmfabhhcdlkcdljkkhc")).toBe(200);
+    expect(await get("chrome-extension://lkljepoclaadfiaegehijbhjecelmbhg")).toBe(200);
+    expect(await get("http://127.0.0.1:4517")).toBe(200);
+    expect(await get("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).toBe(403);
+    expect(await get("https://jobanni.com")).toBe(403);
+    const post = await app.inject({ method: "POST", url: "/discovery/inbox", headers: { origin: "https://evil.example" }, payload: { source: "jobanni", items: [] } });
+    expect(post.statusCode).toBe(403);
+  });
+});
+
+describe("discovery inbox", () => {
+  it("stores new items and reports ones it already had", async () => {
+    const { discoveryInbox } = await import("@cjs/core");
+    const db = openDb(":memory:");
+    const app = buildServer(db);
+    const push = (ids: string[]) =>
+      app.inject({ method: "POST", url: "/discovery/inbox", payload: { source: "jobanni", items: ids.map((externalId) => ({ externalId, payload: { id: externalId } })) } });
+
+    expect((await push(["a", "b"])).json()).toEqual({ received: 2, inserted: 2, known: [] });
+    expect((await push(["b", "c", "c"])).json()).toEqual({ received: 3, inserted: 1, known: ["b"] });
+    expect(db.select().from(discoveryInbox).all().map((r) => [r.externalId, r.payload, r.consumedAt])).toEqual([
+      ["a", { id: "a" }, null],
+      ["b", { id: "b" }, null],
+      ["c", { id: "c" }, null],
+    ]);
+    expect((await app.inject({ method: "POST", url: "/discovery/inbox", payload: { source: "Bad Source!", items: [] } })).statusCode).toBe(400);
+  });
+});
