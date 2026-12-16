@@ -91,7 +91,7 @@ How a board fix gets made and verified (the user expects this loop):
 ## Status (2026-12-14)
 Ashby was verified by hand and tagged `ashby-working`.
 
-Phase 4 (discovery) is built but not yet committed. Its first live run on a real LinkedIn alert gave 6 postings: 5 passed and 1 was rejected (LiveRamp, adtech). `launchd` isn't installed yet: pick run times from when the alerts arrive.
+Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Other aggregators are being explored separately: add each as a new `Source` in `packages/discovery/src/sources/` and register it in `sources/index.ts`.
 
 Done:
 - Phase 0: scaffold
