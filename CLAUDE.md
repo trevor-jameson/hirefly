@@ -29,9 +29,15 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
   - `content.ts`, `background.ts`, `sidepanel.ts`.
 - `packages/discovery`: the discovery cron (`pnpm discovery`). Pluggable `Source`s (`types.ts`) feed one pipeline (`run.ts`): dedupe (`dedupeKey`, or source + `externalId`) → `rules.ts` (title, metro, remote, comp floor, clearance text, blocklist; config in `config.ts`, overridable by `data/discovery.yaml`) → Haiku triage (`triage.ts`: defense/adtech by company name) → macOS notification. Rule rejects are stored as `rejected`, so repeat alerts aren't re-evaluated; a posting the model skips stays `pending` and is retried next run.
   - Email sources: `sources/email.ts` (`emailSource(spec)`) has headless Claude search Gmail with the read-only connector tools and extract postings to a schema. Processed message ids go in `ingested_messages`; the mailbox is never modified. A new alert email only needs a spec (query, format notes, `normalize`).
-  - v1 source: LinkedIn job-alert emails only (`sources/linkedinEmail.ts`). Greenhouse, Lever and Ashby boards are deliberately **not** polled. Planned: web job-board sources (YC Work at a Startup, levels.fyi, stillhiring.today, Welcome to the Jungle, Jobanni); see Phase 4b in the plan.
-  - Review UI: `/queue` in the service (`service/src/queue.ts`), a small Phase 8 slice.
+  - v1 source: LinkedIn job-alert emails only (`sources/linkedinEmail.ts`). Greenhouse, Lever and Ashby boards are deliberately **not** polled.
+  - Planned web job-board sources (Phase 4b in the plan) come in two kinds behind the same `Source` interface:
+    - **Pull**: boards that answer a plain request (stillhiring.today; Welcome to the Jungle if its data is reachable). The cron fetches them.
+    - **Push**: boards behind bot protection (Jobanni, YC Work at a Startup, levels.fyi). The collector extension posts their records to `POST /discovery/inbox` (`discovery_inbox` table); the board's `Source` drains unconsumed rows and `commit` marks them consumed.
+  - **Never circumvent bot protection**: no headless Chrome against a challenge, no borrowed cookies, no spoofed browsers. Such boards are push sources.
+  - Review UI: `/queue` in the service (`service/src/queue.ts`), a small Phase 8 slice. Planned: saved searches per board (NYC + DC) as links, so the dashboard is the one place to find jobs.
   - Schedule: `scripts/discovery-launchd.sh install [HH:MM ...]` (LaunchAgent; log at `data/logs/discovery.log`).
+- `packages/collector` (planned): a separate MV3 extension that only collects jobs from push boards. **Kept apart from `packages/extension`**: no shared code or UI between finding jobs and filling them. No UI beyond a toolbar badge. One collector per board (`collectors/<board>.ts`), selected by hostname. A collector reads the page's job records, walks further pages in the user's session, stops at the first already-seen job or a page cap (~10), and posts to the inbox.
+  - Jobanni: Next.js; job records (id, title, companyName, workplaces, workplaceTypes, createdAt, direct ATS url, JD HTML) are in the page's RSC payload. 10 per page, newest first; `from` is the result **offset**, so saved searches start at `from=0`.
 - `data/` (**gitignored, personal**): `profile.yaml`, `resume_nyc/`, `resume_dc/`, `stories/`, `jobsearch.db`.
 
 ## Commands
@@ -88,10 +94,10 @@ How a board fix gets made and verified (the user expects this loop):
 5. `pnpm test`, `pnpm typecheck`, `pnpm --filter @cjs/extension build`. The user then reloads the extension, restarts `pnpm service` if `data/profile.yaml` changed, and tests by hand.
 6. Commit only when the user says so. Known-good states are tagged per board: `greenhouse-working`, `lever-working`.
 
-## Status (2026-12-14)
+## Status (2026-12-16)
 Ashby was verified by hand and tagged `ashby-working`.
 
-Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Other aggregators are being explored separately: add each as a new `Source` in `packages/discovery/src/sources/` and register it in `sources/index.ts`.
+Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Phase 4b (web job boards) was planned on 2026-12-16 on branch `discovery-collector`: recon found Jobanni, YC Work at a Startup and levels.fyi block plain requests, so they become push sources fed by the new `packages/collector` extension; stillhiring.today (and maybe WTTJ) are pull sources. First board: Jobanni. Register each new `Source` in `packages/discovery/src/sources/index.ts`.
 
 Done:
 - Phase 0: scaffold
