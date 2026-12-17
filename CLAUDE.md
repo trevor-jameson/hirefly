@@ -126,8 +126,10 @@ Lever (Wealthfront Backend Engineer, 2026-12-14): checked by Claude with a place
 Open items:
 - Phase 1 story-bank interview is paused; see `data/stories/_interview-log.md`. Drafts are thin until it's finished.
 - `data/profile.yaml` TODOs: DC salary, DC start date, howDidYouHear. Salary is `{ range, single }` per variant: free-text fields get the range, number-only fields the single figure.
+- Workday: many discovered postings link to Workday, which the extension doesn't fill yet (planned Phase 3b; recon first).
 - Not started:
-  - Phase 5: Gmail status tracking (Google Calendar connector not yet authorized)
+  - Phase 5: Gmail status tracking (blocked: Gmail/Calendar access for Claude revoked pending the user's security review)
   - Phase 6: LinkedIn connections
   - Phase 7: interview prep
-  - Phase 8: dashboard
+  - Phase 8 beyond the queue + saved searches: pipeline board, funnel metrics
+- Prioritized next steps: "Next up" section in the plan file.
