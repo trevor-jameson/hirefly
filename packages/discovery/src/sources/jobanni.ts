@@ -17,8 +17,7 @@ import { inboxSource } from "./inbox.js";
  * - No salary field: ranges are read from the JD text. No API, RSS or email alerts.
  * - robots.txt allows `*` and disallows Anthropic's crawlers (not relevant: the user's browser fetches).
  *
- * Saved searches: q=software+engineer, type=hybrid,onsite, from=0, location
- *   NYC: "New York City, United States"; DC: "Washington, District of Columbia, United States".
+ * Saved searches (NYC, DC): `DEFAULT_SAVED_SEARCHES` in `core/src/searches.ts`, listed on `/queue`.
  */
 
 /** What the collector posts: Jobanni's job object with `description`/`footer` references resolved to HTML. */

@@ -1,8 +1,7 @@
 import fs from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import YAML from "yaml";
-import { DATA_DIR, METRO_PATTERNS } from "@cjs/core";
+import { DISCOVERY_CONFIG_PATH, METRO_PATTERNS, SavedSearch } from "@cjs/core";
 
 /**
  * Search criteria for the rules pass. Defaults encode the target profile; `data/discovery.yaml`
@@ -65,11 +64,13 @@ export const DiscoveryConfigSchema = z.object({
   ]),
   /** Source ids to skip, e.g. a board whose markup broke or a connector that's switched off. */
   disabledSources: z.array(z.string()).default([]),
+  /** Search pages listed on `/queue`. Read by the service via core's `loadSavedSearches`; validated here too. */
+  savedSearches: z.array(SavedSearch).optional(),
 });
 
 export type DiscoveryConfig = z.infer<typeof DiscoveryConfigSchema>;
 
-export const CONFIG_PATH = path.join(DATA_DIR, "discovery.yaml");
+export const CONFIG_PATH = DISCOVERY_CONFIG_PATH;
 
 export function loadConfig(file = CONFIG_PATH): DiscoveryConfig {
   const raw = fs.existsSync(file) ? (YAML.parse(fs.readFileSync(file, "utf8")) ?? {}) : {};

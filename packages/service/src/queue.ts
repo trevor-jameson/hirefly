@@ -1,16 +1,56 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { and, desc, eq, inArray } from "drizzle-orm";
-import { jobs, type DB } from "@cjs/core";
+import { and, count, desc, eq, inArray, isNull, max } from "drizzle-orm";
+import { discoveryInbox, jobs, loadSavedSearches, type DB, type SavedSearch } from "@cjs/core";
 
 /**
  * Minimal review queue for discovered jobs (a slice of Phase 8). Lists triage-passed jobs that
- * aren't dismissed or applied; Queue / Dismiss set `jobs.status`. Served same-origin, no build step.
+ * aren't dismissed or applied; Queue / Dismiss set `jobs.status`. Above it, the saved searches per
+ * board with the push inbox's state. Served same-origin, no build step.
  */
 
 const SetStatus = z.object({ status: z.enum(["new", "queued", "dismissed"]) });
 
-export function registerQueue(app: FastifyInstance, db: DB) {
+export interface BoardSearches {
+  board: string;
+  searches: SavedSearch[];
+  /** Inbox rows not yet processed by `pnpm discovery`. */
+  waiting: number;
+  /** When the collector last posted a row for this board (consumed or not). */
+  lastReceivedAt: Date | null;
+}
+
+/** Saved searches grouped by board, plus every board that has inbox rows but no saved search. */
+export function savedSearchesByBoard(db: DB, configFile?: string): BoardSearches[] {
+  const searches = loadSavedSearches(configFile);
+  const stats = new Map(
+    db
+      .select({ board: discoveryInbox.source, total: count(), last: max(discoveryInbox.receivedAt) })
+      .from(discoveryInbox)
+      .groupBy(discoveryInbox.source)
+      .all()
+      .map((r) => [r.board, { last: r.last, waiting: 0 }]),
+  );
+  for (const r of db
+    .select({ board: discoveryInbox.source, n: count() })
+    .from(discoveryInbox)
+    .where(isNull(discoveryInbox.consumedAt))
+    .groupBy(discoveryInbox.source)
+    .all())
+    stats.get(r.board)!.waiting = r.n;
+
+  const boards = [...new Set([...searches.map((s) => s.board), ...stats.keys()])];
+  return boards.map((board) => ({
+    board,
+    searches: searches.filter((s) => s.board === board),
+    waiting: stats.get(board)?.waiting ?? 0,
+    lastReceivedAt: stats.get(board)?.last ?? null,
+  }));
+}
+
+export function registerQueue(app: FastifyInstance, db: DB, opts: { discoveryConfig?: string } = {}) {
+  app.get("/discovery/searches", async () => ({ boards: savedSearchesByBoard(db, opts.discoveryConfig) }));
+
   app.get("/jobs/queue", async () =>
     db
       .select({
@@ -60,8 +100,13 @@ const QUEUE_HTML = `<!doctype html>
   tr.queued td.t::before { content: "★ "; color: #c80; }
   button { font: inherit; padding: 2px 8px; margin-right: 4px; cursor: pointer; }
   .filters { margin-bottom: 12px; } .filters label { margin-right: 12px; }
+  #searches { margin-bottom: 20px; } #searches h2 { font-size: 14px; margin: 0 0 6px; }
+  .board { margin-bottom: 10px; } .board b { margin-right: 8px; } .board a { margin-right: 12px; }
+  .board .meta { color: GrayText; font-size: 12px; } .board .wait { color: #c80; }
+  code { font: 12px ui-monospace, monospace; }
 </style></head>
 <body>
+<section id="searches"><h2>Searches</h2><div id="boards">Loading…</div></section>
 <h1>Job queue</h1><div class="sub" id="sub">Loading…</div>
 <div class="filters"><label><input type="checkbox" id="onlyQueued"> Queued only</label></div>
 <table><thead><tr><th>Role</th><th>Location</th><th>Pay</th><th>Found</th><th></th></tr></thead><tbody id="rows"></tbody></table>
@@ -70,6 +115,15 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const money = (n) => n ? "$" + Math.round(n / 1000) + "k" : "";
 const ago = (t) => { const h = (Date.now() - new Date(t)) / 36e5; return h < 1 ? "just now" : h < 24 ? Math.floor(h) + "h ago" : Math.floor(h / 24) + "d ago"; };
 let jobs = [];
+async function loadSearches() {
+  const { boards } = await (await fetch("/discovery/searches")).json();
+  document.getElementById("boards").innerHTML = boards.map((b) => \`
+    <div class="board"><b>\${esc(b.board)}</b>
+      \${b.searches.map((s) => \`<a href="\${esc(s.url)}" target="_blank" rel="noopener">\${esc(s.label)}</a>\`).join("")}
+      <div class="meta">\${b.lastReceivedAt ? "Last collected " + ago(b.lastReceivedAt) : "Never collected"}\${
+        b.waiting ? \` · <span class="wait">\${b.waiting} waiting: run <code>pnpm discovery</code></span>\` : ""}</div>
+    </div>\`).join("") || "No saved searches.";
+}
 async function load() {
   jobs = await (await fetch("/jobs/queue")).json();
   render();
@@ -96,5 +150,6 @@ document.getElementById("rows").addEventListener("click", async (e) => {
   render();
 });
 document.getElementById("onlyQueued").addEventListener("change", render);
+loadSearches();
 load();
 </script></body></html>`;
