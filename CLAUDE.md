@@ -5,12 +5,12 @@ A personal job-application pipeline. Discover postings, fill ATS forms (Greenhou
 Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8).
 
 ## Layout (pnpm monorepo, TypeScript, Node 22)
-- `packages/core`: drizzle/SQLite schema (`src/schema.ts`), migrations (`drizzle/`), `openDb()`, normalization/dedupe, `profile.ts` (zod schema for `data/profile.yaml`, NYC/DC variant selection).
+- `packages/core`: drizzle/SQLite schema (`src/schema.ts`), migrations (`drizzle/`), `openDb()`, normalization/dedupe, `profile.ts` (zod schema for `data/profile.yaml`, NYC/DC variant selection), `searches.ts` (saved searches: Jobanni NYC/DC defaults, overridden by the `savedSearches` key in `data/discovery.yaml`; core owns this loader so the service needn't depend on discovery).
 - `packages/service`: Fastify on `127.0.0.1:4517`. CORS allows only `chrome-extension://` and localhost.
   - `llm.ts` is the **only** Claude entrypoint. It spawns `claude -p` with `--json-schema` structured output, no tools, `--strict-mcp-config`, a concurrency cap, and retries. It runs on the user's subscription, not an API key. Pass `tools: "connectors"` for Gmail.
   - `answer.ts`: drafts answers from resume + `data/stories/*.md` + approved past answers. Exact reuse happens only for the same question at the same company.
   - `context.ts`: read-only access to `data/`. Resume text comes from `.docx` via macOS `textutil`.
-  - Routes: `/health`, `/profile`, `/resume/:variant`, `/jobs/upsert`, `/answer`, `/answer/approve`, `/applications`, `/llm/ping`.
+  - Routes: `/health`, `/profile`, `/resume/:variant`, `/jobs/upsert`, `/answer`, `/answer/approve`, `/applications`, `/llm/ping`, `/queue` + `/jobs/queue` + `POST /jobs/:id/status`, `POST /discovery/inbox`, `GET /discovery/searches` (saved searches grouped by board, with unconsumed inbox count and last received time).
 - `packages/extension`: MV3 extension bundled with esbuild (`build.mjs`, `public/manifest.json`), output to `dist/` (gitignored).
   - Shared by every ATS:
     - `fields.ts`: label-based scanner and classifier.
@@ -38,7 +38,7 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
   - `RawPosting.workMode`, when a board states it, overrides the rules' guess from location text.
   - `disabledSources` in `data/discovery.yaml` skips sources in a full run; `--source <id>` still runs one.
   - **Never circumvent bot protection**: no headless Chrome against a challenge, no borrowed cookies, no spoofed browsers. Such boards are push sources.
-  - Review UI: `/queue` in the service (`service/src/queue.ts`), a small Phase 8 slice. Planned: saved searches per board (NYC + DC) as links, so the dashboard is the one place to find jobs.
+  - Review UI: `/queue` in the service (`service/src/queue.ts`), a small Phase 8 slice. Its "Searches" section lists saved searches per board as new-tab links, with how many inbox rows wait for `pnpm discovery` and when the collector last posted. Routine: open `/queue` → click a search → click the collector's toolbar button → `pnpm discovery` → review.
   - Schedule: `scripts/discovery-launchd.sh install [HH:MM ...]` (LaunchAgent; log at `data/logs/discovery.log`).
 - `packages/collector`: a separate MV3 extension that only collects jobs from push boards. **Kept apart from `packages/extension`**: no shared code or UI between finding jobs and filling them.
   - **Runs only when the user clicks the toolbar button** (never on page load). Permissions are `activeTab` + `scripting`, so it has no standing access to any board. `background.ts` checks the tab against `collectors/index.ts`, injects `page.ts`, forwards each page's records to the service, and shows progress and the result on the badge (tooltip has details).
@@ -105,10 +105,10 @@ How a board fix gets made and verified (the user expects this loop):
 5. `pnpm test`, `pnpm typecheck`, `pnpm --filter @cjs/extension build`. The user then reloads the extension, restarts `pnpm service` if `data/profile.yaml` changed, and tests by hand.
 6. Commit only when the user says so. Known-good states are tagged per board: `greenhouse-working`, `lever-working`.
 
-## Status (2026-12-16)
+## Status (2026-12-17)
 Ashby was verified by hand and tagged `ashby-working`.
 
-Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Phase 4b (web job boards), branch `discovery-collector`, 2026-12-16: recon found Jobanni, YC Work at a Startup and levels.fyi block plain requests, so they're push sources fed by `packages/collector`; stillhiring.today (and maybe WTTJ) are pull sources. **Jobanni is built**: metro-based dedupe, inbox, collector, `jobanni` source. Checked by Claude in the browser pane on the live DC search (3 pages, all records parsed; offset reset to 0; ~1.7 s between pages; stopped at a known job), with the push to the service stubbed. Not yet tested by hand end to end (click → inbox → `pnpm discovery`). Next: the saved-searches dashboard slice, then the remaining boards. Register each new `Source` in `packages/discovery/src/sources/index.ts`. Gmail and Calendar access for Claude is revoked for now, so the LinkedIn email source fails; put `linkedin_email` in `disabledSources` until it's restored.
+Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Phase 4b (web job boards), branch `discovery-collector`, 2026-12-16: recon found Jobanni, YC Work at a Startup and levels.fyi block plain requests, so they're push sources fed by `packages/collector`; stillhiring.today (and maybe WTTJ) are pull sources. **Jobanni is built**: metro-based dedupe, inbox, collector, `jobanni` source. Checked by Claude in the browser pane on the live DC search (3 pages, all records parsed; offset reset to 0; ~1.7 s between pages; stopped at a known job), with the push to the service stubbed. Not yet tested by hand end to end (click → inbox → `pnpm discovery`). Saved-searches dashboard slice built 2026-12-17 on branch `dashboard-saved-searches` (uncommitted; not yet checked by hand in the browser). Next: hand test end to end, then the remaining boards. Register each new `Source` in `packages/discovery/src/sources/index.ts`. Gmail and Calendar access for Claude is revoked for now, so the LinkedIn email source fails; put `linkedin_email` in `disabledSources` until it's restored.
 
 Done:
 - Phase 0: scaffold

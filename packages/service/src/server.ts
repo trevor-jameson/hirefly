@@ -77,7 +77,8 @@ export function upsertJob(db: DB, j: z.infer<typeof JobUpsert>): number {
   return row.id;
 }
 
-export function buildServer(db: DB = openDb()) {
+/** `discoveryConfig`: path to `discovery.yaml` (saved searches); defaults to `data/discovery.yaml`. */
+export function buildServer(db: DB = openDb(), opts: { discoveryConfig?: string } = {}) {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 2 * 1024 * 1024 });
 
   // Only our extensions and the local dashboard may call us. CORS alone only hides responses, so a
@@ -138,7 +139,7 @@ export function buildServer(db: DB = openDb()) {
     return { applicationId: row.id, jobId, duplicate: false };
   });
 
-  registerQueue(app, db);
+  registerQueue(app, db, opts);
   registerInbox(app, db);
 
   app.post("/llm/ping", async () =>

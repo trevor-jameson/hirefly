@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 vi.hoisted(() => {
@@ -113,6 +115,90 @@ describe("queue", () => {
     expect((await app.inject({ method: "POST", url: `/jobs/${keep.id}/status`, payload: { status: "applied" } })).statusCode).toBe(400);
     expect((await app.inject({ method: "POST", url: "/jobs/99999/status", payload: { status: "queued" } })).statusCode).toBe(404);
     expect((await app.inject({ url: "/queue" })).headers["content-type"]).toMatch(/text\/html/);
+  });
+});
+
+describe("saved searches", () => {
+  const tmpYaml = (body: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cjs-searches-"));
+    const file = path.join(dir, "discovery.yaml");
+    fs.writeFileSync(file, body);
+    return file;
+  };
+  const missing = path.join(os.tmpdir(), "cjs-no-such-dir", "discovery.yaml");
+
+  it("serves the default searches by board, with waiting (unconsumed) count and last collected time", async () => {
+    const { discoveryInbox } = await import("@cjs/core");
+    const db = openDb(":memory:");
+    const app = buildServer(db, { discoveryConfig: missing });
+
+    const empty = (await app.inject({ url: "/discovery/searches" })).json();
+    expect(empty).toEqual({
+      boards: [
+        {
+          board: "jobanni",
+          waiting: 0,
+          lastReceivedAt: null,
+          searches: [
+            {
+              id: "jobanni-nyc",
+              board: "jobanni",
+              label: expect.any(String),
+              metro: "nyc",
+              url: "https://jobanni.com/search?q=software+engineer&location=New+York+City,+United+States&type=hybrid,onsite&from=0",
+            },
+            {
+              id: "jobanni-dc",
+              board: "jobanni",
+              label: expect.any(String),
+              metro: "dc",
+              url: "https://jobanni.com/search?q=software+engineer&location=Washington,+District+of+Columbia,+United+States&type=hybrid,onsite&from=0",
+            },
+          ],
+        },
+      ],
+    });
+
+    const t = (iso: string) => new Date(iso);
+    db.insert(discoveryInbox).values([
+      { source: "jobanni", externalId: "a", payload: {}, receivedAt: t("2026-12-15T10:00:00Z"), consumedAt: t("2026-12-15T11:00:00Z") },
+      { source: "jobanni", externalId: "b", payload: {}, receivedAt: t("2026-12-16T10:00:00Z") },
+      { source: "jobanni", externalId: "c", payload: {}, receivedAt: t("2026-12-17T09:00:00Z") },
+      { source: "otherboard", externalId: "x", payload: {}, receivedAt: t("2026-12-14T09:00:00Z"), consumedAt: t("2026-12-14T10:00:00Z") },
+    ]).run();
+
+    const { boards } = (await app.inject({ url: "/discovery/searches" })).json();
+    expect(boards.map((b: { board: string; waiting: number; lastReceivedAt: string; searches: unknown[] }) => [b.board, b.waiting, b.lastReceivedAt, b.searches.length])).toEqual([
+      ["jobanni", 2, "2026-12-17T09:00:00.000Z", 2],
+      ["otherboard", 0, "2026-12-14T09:00:00.000Z", 0],
+    ]);
+  });
+
+  it("uses savedSearches from discovery.yaml, ignoring discovery's other keys", async () => {
+    const file = tmpYaml(`compFloor: { nyc: 1 }
+savedSearches:
+  - { id: yc-nyc, board: yc, label: YC NYC, metro: nyc, url: "https://example.com/yc?l=nyc" }
+`);
+    const { boards } = (await buildServer(openDb(":memory:"), { discoveryConfig: file }).inject({ url: "/discovery/searches" })).json();
+    expect(boards).toEqual([
+      { board: "yc", waiting: 0, lastReceivedAt: null, searches: [{ id: "yc-nyc", board: "yc", label: "YC NYC", metro: "nyc", url: "https://example.com/yc?l=nyc" }] },
+    ]);
+  });
+
+  it("falls back to defaults without the key, and rejects a bad entry", async () => {
+    const { loadSavedSearches, DEFAULT_SAVED_SEARCHES } = await import("@cjs/core");
+    expect(loadSavedSearches(tmpYaml("disabledSources: []\n"))).toEqual(DEFAULT_SAVED_SEARCHES);
+    expect(() => loadSavedSearches(tmpYaml("savedSearches:\n  - { id: a, board: b, label: c, metro: sf, url: 'https://x' }\n"))).toThrow();
+    expect(() => loadSavedSearches(tmpYaml("savedSearches:\n  - { id: a, board: b, label: c, metro: nyc, url: 'javascript:alert(1)' }\n"))).toThrow();
+  });
+
+  it("/queue serves HTML with the searches section", async () => {
+    const r = await buildServer(openDb(":memory:"), { discoveryConfig: missing }).inject({ url: "/queue" });
+    expect(r.headers["content-type"]).toMatch(/text\/html/);
+    expect(r.body).toContain('<section id="searches">');
+    expect(r.body).toContain('fetch("/discovery/searches")');
+    expect(r.body).toContain('target="_blank" rel="noopener"');
+    expect(r.body).toContain("pnpm discovery");
   });
 });
 
