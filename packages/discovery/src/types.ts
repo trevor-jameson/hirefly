@@ -15,6 +15,8 @@ export interface RawPosting {
   salary?: string | null;
   postedAt?: Date | null;
   jdText?: string | null;
+  /** Set when the board states it in structured data; otherwise the rules infer it from `location`. */
+  workMode?: "onsite" | "hybrid" | "remote" | null;
 }
 
 export type LlmFn = <T extends z.ZodType>(opts: LlmOptions<T>) => Promise<LlmResult<z.infer<T>>>;
@@ -36,8 +38,9 @@ export interface SourceBatch {
 }
 
 /**
- * One discovery source. Email sources are built with `emailSource` (sources/email.ts); web or API
- * sources implement `fetch` directly.
+ * One discovery source. Email sources are built with `emailSource` (sources/email.ts); push sources
+ * (boards the collector extension feeds) with `inboxSource` (sources/inbox.ts); web or API sources
+ * implement `fetch` directly.
  */
 export interface Source {
   id: string;

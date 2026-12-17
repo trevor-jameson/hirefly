@@ -10,7 +10,7 @@ const USAGE = `pnpm discovery [--dry-run] [--skip-triage] [--source <id>] [--no-
 
   --dry-run      fetch, rule and triage, print results; write nothing (emails stay unprocessed)
   --skip-triage  rules only, no Haiku triage (postings stay pending)
-  --source <id>  run one source (default: all)
+  --source <id>  run one source, even if disabled (default: all not in disabledSources)
   --no-notify    no macOS notification`;
 
 const { values } = parseArgs({
@@ -29,7 +29,9 @@ if (values.help) {
 }
 
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
-const sources = allSources().filter((s) => !values.source || s.id === values.source);
+const cfg = loadConfig();
+// --source runs the named source even if disabled; otherwise `disabledSources` in data/discovery.yaml is honored.
+const sources = allSources().filter((s) => (values.source ? s.id === values.source : !cfg.disabledSources.includes(s.id)));
 if (!sources.length) {
   console.error(`unknown source: ${values.source}. Known: ${allSources().map((s) => s.id).join(", ")}`);
   process.exit(2);
@@ -38,7 +40,7 @@ if (!sources.length) {
 const summary = await runDiscovery({
   db: openDb(),
   sources,
-  cfg: loadConfig(),
+  cfg,
   llm,
   dryRun: values["dry-run"],
   skipTriage: values["skip-triage"],

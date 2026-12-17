@@ -131,6 +131,24 @@ export const ingestedMessages = sqliteTable(
   (t) => [uniqueIndex("ingested_messages_uq").on(t.source, t.messageId)],
 );
 
+/**
+ * Raw job records pushed by the collector extension from boards the cron can't fetch (bot
+ * protection). The board's discovery source turns unconsumed rows into postings; `consumedAt` is set
+ * once they're stored. Rows are kept after consumption so a re-collected job is recognized as known.
+ */
+export const discoveryInbox = sqliteTable(
+  "discovery_inbox",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    source: text("source").notNull(),
+    externalId: text("external_id").notNull(),
+    payload: text("payload", { mode: "json" }).notNull(),
+    receivedAt: ts("received_at").notNull().default(now),
+    consumedAt: ts("consumed_at"),
+  },
+  (t) => [uniqueIndex("discovery_inbox_uq").on(t.source, t.externalId), index("discovery_inbox_pending_idx").on(t.source, t.consumedAt)],
+);
+
 export const discoveryRuns = sqliteTable("discovery_runs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   source: text("source").notNull(),
@@ -151,3 +169,4 @@ export type Answer = typeof answers.$inferSelect;
 export type Event = typeof events.$inferSelect;
 export type Connection = typeof connections.$inferSelect;
 export type DiscoveryRun = typeof discoveryRuns.$inferSelect;
+export type InboxRow = typeof discoveryInbox.$inferSelect;

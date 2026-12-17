@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Job Search Autofill (local)",
   "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0HY2jqiYmjvBbXmO2O2B8kb0xSz3C4boZNt2hUEOqTvpoAA4ZqNZNt+hCKbJb7PKE5t+bqhZql4Nn+mC+E7YpVI6yiEvEvpZTwF9Tb+fd/pTkFi2yUMaBnXmU8zLSuNhrjUHdMWypZCPZ+WTsiYGRgiAyeP4qrMWHRZs2iGVxbIhsmIesk2LCSDeBmVjD8mmAE7eHaclNl/yDDkffjpHn++vAww3tmUW1/JsOJBLGm7sImAusVfj/vMIMicMcaCefLAevGBibiU60J3Cgfhel6FSwiQcNJsGDecQld21mb7uPU0YmKrckt+qwPBAoTt34yixaTh9OHBiXnK8jMGpkwIDAQAB",
   "description": "Fills Greenhouse/Lever/Ashby applications from a local profile and drafts free-text answers via a local service.",
   "permissions": [
     "sidePanel",
