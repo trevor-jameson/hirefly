@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { collect, type Collector, type InboxItem } from "../collect.js";
 import { flightRows, flightStream } from "../flight.js";
 import { collectorFor } from "./index.js";
-import { extractJobanniJobs, jobanniCollector } from "./jobanni.js";
+import { extractJobanniJobs, jobanniCollector, jobanniTotal } from "./jobanni.js";
 
 const fixture = (name: string) => fs.readFileSync(new URL(`../../test/fixtures/${name}`, import.meta.url), "utf8");
 
@@ -37,6 +37,11 @@ describe("jobanni collector", () => {
 
   it("returns nothing for a page without job records", () => {
     expect(extractJobanniJobs("<html><body>Just a moment...</body></html>")).toEqual([]);
+    expect(jobanniTotal("<html><body>Just a moment...</body></html>")).toBeNull();
+  });
+
+  it("reads the search's total result count", () => {
+    expect(jobanniTotal(fixture("jobanni-search-nyc.html"))).toBe(1716);
   });
 
   it("matches search pages only and pages by result offset, keeping the search", () => {
@@ -82,6 +87,29 @@ describe("collect", () => {
     const d = deps(new Set());
     expect(await collect(board(many), start, d, { maxPages: 3 })).toMatchObject({ pages: 3, inserted: 6, stopped: "max-pages" });
     expect(d.fetchText).toHaveBeenCalledTimes(3);
+  });
+
+  it("backfill pages past known jobs and stops at the stated total", async () => {
+    const d = deps(new Set(["a", "b", "c"]));
+    const pages = [["a", "b"], ["c", "d"], ["e", "f"], ["g", "h"]];
+    const r = await collect({ ...board(pages), total: () => 6 }, start, d, { mode: "backfill" });
+    expect(r).toEqual({ pages: 3, received: 6, inserted: 3, stopped: "end" });
+    expect(d.fetchText.mock.calls.map((c) => c[0])).toEqual(["0", "2", "4"]);
+    expect(d.sleep.mock.calls).toEqual([[1500], [1500]]);
+  });
+
+  it("a normal run also stops at the stated total", async () => {
+    const r = await collect({ ...board([["a", "b"], ["c", "d"]]), total: () => 2 }, start, deps(new Set()));
+    expect(r).toMatchObject({ pages: 1, stopped: "end" });
+  });
+
+  it("caps a backfill at 50 pages with a pause between requests by default", async () => {
+    const d = deps(new Set(["x0"]));
+    const many = Array.from({ length: 80 }, (_, i) => [`x${i}`]);
+    const r = await collect({ ...board(many), pageUrl: (_s, o) => String(o * 2) }, start, d, { mode: "backfill" });
+    expect(r).toMatchObject({ pages: 50, inserted: 49, stopped: "max-pages" });
+    expect(d.sleep).toHaveBeenCalledTimes(49);
+    expect(d.sleep.mock.calls.every(([ms]) => ms >= 1000)).toBe(true);
   });
 
   it("caps a run at 10 pages with a pause between requests by default", async () => {

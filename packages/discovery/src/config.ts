@@ -20,9 +20,17 @@ export const DiscoveryConfigSchema = z.object({
     "platform engineer",
     "application(s)? engineer",
     "\\bdeveloper\\b",
+    // Engineering titles without "software": bare "(Senior) Engineer [II]", or one qualified by a software area.
+    "^(senior |sr\\.? )?engineer(\\s+(i{1,3}|iv|\\d))?\\s*$",
+    "^(senior |sr\\.? )?engineer\\s*[,\\-–—].*\\b(platform|infrastructure|java|python|backend|applied ai|product)\\b",
+    "founding engineer",
+    "applied ai engineer",
+    "infrastructure engineer",
+    "\\b(java|rust|python|go|golang|typescript|mobile|ios|android) engineer",
   ]),
   titleExclude: z.array(z.string()).default([
     "\\bstaff\\b",
+    "developer advocate",
     "\\bprincipal\\b",
     "\\bdistinguished\\b",
     "\\bmanager\\b",

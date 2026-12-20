@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { discoveryRuns, ingestedMessages, jobs, openDb } from "@cjs/core";
 import { DiscoveryConfigSchema } from "./config.js";
 import { notificationText } from "./notify.js";
-import { runDiscovery } from "./run.js";
+import { recheckRuleRejects, runDiscovery } from "./run.js";
 import { emailSource, EmailExtraction } from "./sources/email.js";
 import { canonicalLinkedInJob, normalizeLinkedIn, SOURCE_ID } from "./sources/linkedinEmail.js";
 import type { LlmFn, RawPosting, Source } from "./types.js";
@@ -183,6 +183,45 @@ describe("emailSource without Gmail", () => {
     const llm = (async () => ({ data: { gmailAvailable: false, messages: [] }, costUsd: 0, durationMs: 0 })) as unknown as LlmFn;
     const src = emailSource({ id: "x", query: "q", instructions: "", normalize: normalizeLinkedIn });
     await expect(src.fetch({ db: openDb(":memory:"), llm, now: new Date(), log: () => {} })).rejects.toThrow(/Gmail connector/);
+  });
+});
+
+describe("recheckRejects", () => {
+  const narrow = DiscoveryConfigSchema.parse({ titleInclude: ["\\bsoftware\\b"] });
+  const seed = async () => {
+    const db = openDb(":memory:");
+    const source = fakeSource([
+      post({ externalId: "1", company: "Widgets", title: "Founding Engineer" }),
+      post({ externalId: "2", company: "AdCo", title: "Senior Engineer", url: "u2" }),
+      post({ externalId: "3", company: "Bridges", title: "Structural Engineer", url: "u3" }),
+      post({ externalId: "4", company: "Faraway", title: "Founding Engineer", location: "Austin, TX", url: "u4" }),
+    ]);
+    await runDiscovery({ db, sources: [source], cfg: narrow, llm: triageLlm() });
+    return db;
+  };
+  const byCompany = (db: ReturnType<typeof openDb>) => Object.fromEntries(db.select().from(jobs).all().map((r) => [r.companyName, r]));
+
+  it("revives rule rejects that pass the current rules and triages them", async () => {
+    const db = await seed();
+    expect(Object.values(byCompany(db)).every((r) => r.triage === "rejected")).toBe(true);
+    const s = await runDiscovery({ db, sources: [fakeSource([])], cfg, llm: triageLlm(["AdCo"]), recheckRejects: true });
+    expect(s.sources[0]).toMatchObject({ rechecked: 4, revived: 2, passed: 1, rejected: 1, pending: 0 });
+    expect(s.newMatches.map((j) => j.companyName)).toEqual(["Widgets"]);
+    const rows = byCompany(db);
+    expect(rows.Widgets).toMatchObject({ triage: "passed" });
+    expect(rows.AdCo).toMatchObject({ triage: "rejected", triageReason: expect.stringMatching(/^triage: adtech/) });
+    expect(rows.Bridges).toMatchObject({ triage: "rejected", triageReason: "rules: title: not a target role" });
+    expect(rows.Faraway).toMatchObject({ triage: "rejected", triageReason: expect.stringMatching(/^rules: location/) }); // reason refreshed
+  });
+
+  it("writes nothing on a dry run, and only rechecks rule rejects", async () => {
+    const db = await seed();
+    const before = JSON.stringify(db.select().from(jobs).all());
+    expect(recheckRuleRejects(db, "fake", cfg, true)).toMatchObject({ rechecked: 4, revived: [{ companyName: "Widgets" }, { companyName: "AdCo" }] });
+    expect(JSON.stringify(db.select().from(jobs).all())).toBe(before);
+    db.update(jobs).set({ triageReason: "triage: adtech — x" }).where(eq(jobs.companyName, "AdCo")).run();
+    expect(recheckRuleRejects(db, "fake", cfg, true).rechecked).toBe(3);
+    expect(recheckRuleRejects(db, "other", cfg, true).rechecked).toBe(0);
   });
 });
 

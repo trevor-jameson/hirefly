@@ -25,6 +25,8 @@ export interface Collector {
   /** URL of the results page starting at `offset`, keeping the user's search. */
   pageUrl(start: URL, offset: number): string;
   extract(html: string): InboxItem[];
+  /** The search's total result count, when the page states it. */
+  total?(html: string): number | null;
 }
 
 export interface CollectDeps {
@@ -34,13 +36,17 @@ export interface CollectDeps {
   progress?(p: CollectProgress): void;
 }
 
+export type CollectMode = "new" | "backfill";
+
 export interface CollectOptions {
+  /** "new" (default) stops at known jobs; "backfill" pages past them. */
+  mode?: CollectMode;
   maxPages?: number;
   /** Pause between page requests. */
   delayMs?: number;
 }
 
-export type StopReason = "known" | "empty" | "max-pages";
+export type StopReason = "known" | "empty" | "end" | "max-pages";
 
 export interface CollectProgress {
   pages: number;
@@ -53,23 +59,28 @@ export interface CollectResult extends CollectProgress {
 }
 
 export const DEFAULTS = { maxPages: 10, delayMs: 1500 } as const;
+export const BACKFILL_DEFAULTS = { maxPages: 50, delayMs: 1500 } as const;
 
 export async function collect(c: Collector, start: URL, deps: CollectDeps, opts: CollectOptions = {}): Promise<CollectResult> {
-  const maxPages = opts.maxPages ?? DEFAULTS.maxPages;
+  const backfill = opts.mode === "backfill";
+  const maxPages = opts.maxPages ?? (backfill ? BACKFILL_DEFAULTS : DEFAULTS).maxPages;
   const delayMs = opts.delayMs ?? DEFAULTS.delayMs;
   const p: CollectProgress = { pages: 0, received: 0, inserted: 0 };
   let offset = 0;
   while (p.pages < maxPages) {
     if (p.pages > 0) await deps.sleep(delayMs);
-    const items = c.extract(await deps.fetchText(c.pageUrl(start, offset)));
+    const html = await deps.fetchText(c.pageUrl(start, offset));
+    const items = c.extract(html);
     p.pages++;
     if (!items.length) return { ...p, stopped: "empty" };
     const r = await deps.push(c.id, items);
     p.received += r.received;
     p.inserted += r.inserted;
     deps.progress?.({ ...p });
-    if (r.known.length) return { ...p, stopped: "known" };
+    if (r.known.length && !backfill) return { ...p, stopped: "known" };
     offset += items.length;
+    const total = c.total?.(html);
+    if (total != null && offset >= total) return { ...p, stopped: "end" };
   }
   return { ...p, stopped: "max-pages" };
 }
