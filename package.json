@@ -9,10 +9,12 @@
     "test": "vitest run",
     "db:generate": "pnpm --filter @cjs/core db:generate",
     "service": "pnpm --filter @cjs/service dev",
-    "discovery": "tsx packages/discovery/src/cli.ts"
+    "discovery": "tsx packages/discovery/src/cli.ts",
+    "prepare": "husky"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "husky": "^9.1.7",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
