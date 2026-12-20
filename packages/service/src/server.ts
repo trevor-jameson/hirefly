@@ -3,21 +3,13 @@ import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
-import {
-  applications,
-  dedupeKey,
-  jobs,
-  loadProfile,
-  openDb,
-  variantForLocation,
-  type DB,
-  type VariantKey,
-} from "@cjs/core";
+import { loadProfile, openDb, variantForLocation, type DB, type VariantKey } from "@cjs/core";
 import { llm, MODELS } from "./llm.js";
 import { AnswerRequest, ApproveRequest, approveAnswer, draftAnswer } from "./answer.js";
 import { resumePath } from "./context.js";
+import { JobUpsert, registerApplications, upsertJob } from "./applications.js";
 import { registerInbox } from "./inbox.js";
+import { registerPipeline } from "./pipeline.js";
 import { registerQueue } from "./queue.js";
 
 export const PORT = Number(process.env.CJS_PORT ?? 4517);
@@ -40,42 +32,7 @@ export function allowedOrigin(origin: string | undefined): boolean {
 }
 
 const Variant = z.enum(["nyc", "dc"]);
-const SOURCES_FROM_ATS = { greenhouse: "greenhouse", lever: "lever", ashby: "ashby" } as const;
-
-export const JobUpsert = z.object({
-  url: z.string().url(),
-  company: z.string().min(1),
-  title: z.string().min(1),
-  location: z.string().nullish(),
-  ats: z.enum(["greenhouse", "lever", "ashby", "other"]).default("other"),
-  jdText: z.string().nullish(),
-});
-
-export function upsertJob(db: DB, j: z.infer<typeof JobUpsert>): number {
-  const key = dedupeKey(j.company, j.title, j.location);
-  const existing = db.select({ id: jobs.id }).from(jobs).where(eq(jobs.dedupeKey, key)).get();
-  if (existing) {
-    if (j.jdText) db.update(jobs).set({ jdText: j.jdText }).where(eq(jobs.id, existing.id)).run();
-    return existing.id;
-  }
-  const row = db
-    .insert(jobs)
-    .values({
-      source: j.ats === "other" ? "manual" : SOURCES_FROM_ATS[j.ats],
-      companyName: j.company,
-      title: j.title,
-      location: j.location ?? null,
-      url: j.url,
-      applyUrl: j.url,
-      jdText: j.jdText ?? null,
-      dedupeKey: key,
-      triage: "passed",
-      status: "queued",
-    })
-    .returning({ id: jobs.id })
-    .get();
-  return row.id;
-}
+export { JobUpsert, upsertJob } from "./applications.js";
 
 /** `discoveryConfig`: path to `discovery.yaml` (saved searches); defaults to `data/discovery.yaml`. */
 export function buildServer(db: DB = openDb(), opts: { discoveryConfig?: string } = {}) {
@@ -124,22 +81,9 @@ export function buildServer(db: DB = openDb(), opts: { discoveryConfig?: string 
 
   app.post("/answer/approve", async (req) => approveAnswer(db, ApproveRequest.parse(req.body)));
 
-  app.post("/applications", async (req) => {
-    const body = JobUpsert.extend({ jobId: z.number().int().optional() }).parse(req.body);
-    const jobId = body.jobId ?? upsertJob(db, body);
-    const dup = db
-      .select({ id: applications.id })
-      .from(applications)
-      .where(and(eq(applications.jobId, jobId)))
-      .orderBy(desc(applications.appliedAt))
-      .get();
-    if (dup) return { applicationId: dup.id, jobId, duplicate: true };
-    const row = db.insert(applications).values({ jobId }).returning({ id: applications.id }).get();
-    db.update(jobs).set({ status: "applied" }).where(eq(jobs.id, jobId)).run();
-    return { applicationId: row.id, jobId, duplicate: false };
-  });
-
+  registerApplications(app, db);
   registerQueue(app, db, opts);
+  registerPipeline(app, db);
   registerInbox(app, db);
 
   app.post("/llm/ping", async () =>

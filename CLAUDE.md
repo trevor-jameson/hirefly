@@ -11,6 +11,8 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
   - `answer.ts`: drafts answers from resume + `data/stories/*.md` + approved past answers. Exact reuse happens only for the same question at the same company.
   - `context.ts`: read-only access to `data/`. Resume text comes from `.docx` via macOS `textutil`.
   - Routes: `/health`, `/profile`, `/resume/:variant`, `/jobs/upsert`, `/answer`, `/answer/approve`, `/applications`, `/llm/ping`, `/queue` + `/jobs/queue` + `POST /jobs/:id/status`, `POST /discovery/inbox`, `GET /discovery/searches` (saved searches grouped by board, with unconsumed inbox count and last received time).
+  - `applications.ts`: application tracking (Phase 8 pipeline). A posting is matched to a stored job by `jobId`, then `atsJobKey` (core `normalize.ts`: the Greenhouse/Lever/Ashby/Workday job id in the URL, so board vs ATS company names don't matter), then `dedupeKey`; both `POST /applications` (extension submit) and `POST /jobs/upsert` (side panel) use it. Routes: `POST /jobs/:id/apply` (manual "Mark applied"), `POST /applications/:id/status`, `POST /applications/:id/undo` (a false submit record; job back to `queued`), `GET /pipeline/data` (dates as epoch ms). Every status change writes an `events` row (`status_change`, payload `{from, to, …}`) for funnel history; Phase 5 should write the same events.
+  - `pipeline.ts`: `/pipeline` board (Queued → Applied → Screen → Interview → Offer, plus Closed), same no-build HTML style as `/queue`; status changes are manual until Phase 5. Scraped URLs pass through `href()` (http(s) only).
 - `packages/extension`: MV3 extension bundled with esbuild (`build.mjs`, `public/manifest.json`), output to `dist/` (gitignored).
   - Shared by every ATS:
     - `fields.ts`: label-based scanner and classifier.
@@ -53,7 +55,7 @@ Full plan: `~/.claude/plans/hi-claude-i-m-having-crispy-seal-*.md` (phases 0–8
 ## Commands
 ```sh
 pnpm install
-pnpm test                                # vitest, all packages
+pnpm test                                # vitest, all packages (also runs in the husky pre-push hook)
 pnpm typecheck
 pnpm service                             # dev server (tsx watch) on :4517
 pnpm --filter @cjs/extension build       # then reload the unpacked extension from packages/extension/dist
@@ -105,10 +107,10 @@ How a board fix gets made and verified (the user expects this loop):
 5. `pnpm test`, `pnpm typecheck`, `pnpm --filter @cjs/extension build`. The user then reloads the extension, restarts `pnpm service` if `data/profile.yaml` changed, and tests by hand.
 6. Commit only when the user says so. Known-good states are tagged per board: `greenhouse-working`, `lever-working`.
 
-## Status (2026-12-17)
+## Status (2026-12-20)
 Ashby was verified by hand and tagged `ashby-working`.
 
-Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Phase 4b (web job boards), branch `discovery-collector`, 2026-12-16: recon found Jobanni, YC Work at a Startup and levels.fyi block plain requests, so they're push sources fed by `packages/collector`; stillhiring.today (and maybe WTTJ) are pull sources. **Jobanni is built**: metro-based dedupe, inbox, collector, `jobanni` source. Checked by Claude in the browser pane on the live DC search (3 pages, all records parsed; offset reset to 0; ~1.7 s between pages; stopped at a known job), with the push to the service stubbed. Not yet tested by hand end to end (click → inbox → `pnpm discovery`). Saved-searches dashboard slice built 2026-12-17 on branch `dashboard-saved-searches` (uncommitted; not yet checked by hand in the browser). Next: hand test end to end, then the remaining boards. Register each new `Source` in `packages/discovery/src/sources/index.ts`. Gmail and Calendar access for Claude is revoked for now, so the LinkedIn email source fails; put `linkedin_email` in `disabledSources` until it's restored.
+Phase 4 (discovery) is committed (`5ede18c`) and **shelved** as of 2026-12-16. LinkedIn won't reliably send daily alerts, and the only real sample was one alert on 2026-12-14 (6 postings, 5 passed, LiveRamp rejected as adtech). Resume it once daily alerts arrive. `launchd` is not installed. Phase 4b (web job boards), branch `discovery-collector`, 2026-12-16: recon found Jobanni, YC Work at a Startup and levels.fyi block plain requests, so they're push sources fed by `packages/collector`; stillhiring.today (and maybe WTTJ) are pull sources. **Jobanni is built**: metro-based dedupe, inbox, collector, `jobanni` source. **Hand-tested end to end 2026-12-20** (`/queue` saved search → collector click → inbox → `pnpm discovery`): a normal click hit the 10-page cap (100 new), then a backfill of NYC + DC collected 397 more (posted Dec 13–18). After the title-rule broadening and `--recheck-rejects`, the DB holds 131 passed / 446 rejected Jobanni jobs; about 40% of matches link to Workday. Saved searches (PR #2), backfill + title rules + recheck (PR #3) and the husky pre-push hook running `pnpm test` (PR #4) are merged. No application has been recorded yet (`applications` is empty), so the extension's submit → `POST /applications` path is untested live. Next: Phase 8 pipeline board (application tracking), then the remaining boards. Register each new `Source` in `packages/discovery/src/sources/index.ts`. Gmail and Calendar access for Claude is revoked for now, so the LinkedIn email source fails; put `linkedin_email` in `disabledSources` until it's restored.
 
 Done:
 - Phase 0: scaffold
