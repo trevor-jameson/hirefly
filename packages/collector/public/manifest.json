@@ -6,6 +6,7 @@
   "description": "On click, collects job postings from a supported job-board search page into the local job-search service. Separate from the autofill extension.",
   "permissions": [
     "activeTab",
+    "contextMenus",
     "scripting"
   ],
   "host_permissions": [

@@ -54,6 +54,29 @@ describe("applyRules", () => {
     expect(run({ title: "Software Engineer (TS/SCI)" }).reason).toMatch(/excluded/);
   });
 
+  it("passes engineering titles without \"software\"", () => {
+    for (const title of [
+      "Engineer",
+      "Senior Engineer",
+      "Engineer II",
+      "Founding Engineer, AI",
+      "Senior Engineer, Platform Infrastructure",
+      "Senior Engineer - Java Platform & Applied AI",
+      "Senior Applied AI Engineer, Agent Platform",
+      "Infrastructure Engineer",
+      "Senior Rust Engineer - Digital Assets",
+      "Mobile Engineer 4",
+    ])
+      expect(run({ title }), title).toMatchObject({ pass: true });
+  });
+
+  it("still rejects non-software or excluded engineering titles", () => {
+    for (const title of ["Engineer II, Systems Test (R5038)", "Senior Engineer, Offensive Security", "Structural Engineer", "Test Engineer"])
+      expect(run({ title }).reason, title).toMatch(/not a target role/);
+    for (const title of ["Staff Applied AI Engineer, Agent Platform", "Principal Applied AI Engineer", "Applied AI Engineer Intern", "Lead Developer Advocate"])
+      expect(run({ title }).reason, title).toMatch(/excluded/);
+  });
+
   it("rejects remote-only, even when tied to a target city", () => {
     expect(run({ location: "United States (Remote)" }).reason).toBe("remote-only");
     expect(run({ location: "New York, NY (Remote)" }).reason).toBe("remote-only");

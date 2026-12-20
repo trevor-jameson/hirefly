@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { dedupeKey, discoveryRuns, jobs, type DB, type Job } from "@cjs/core";
 import type { DiscoveryConfig } from "./config.js";
 import { applyRules, type RuleResult } from "./rules.js";
@@ -9,6 +9,8 @@ import type { LlmFn, RawPosting, Source } from "./types.js";
  * One sweep: fetch each source → drop postings already known → rules → store → Haiku triage on
  * everything still `pending` (this run's survivors plus any a previous run couldn't finish).
  * Rule-rejected postings are stored as `rejected` so repeat alerts don't re-evaluate them.
+ * `recheckRejects` re-applies the current rules to those stored rule rejects (after a rule change);
+ * ones that now pass go back to `pending` and are triaged with the rest.
  */
 
 export interface RunOptions {
@@ -18,6 +20,8 @@ export interface RunOptions {
   llm: LlmFn;
   dryRun?: boolean;
   skipTriage?: boolean;
+  /** Re-apply the rules to this source's stored rule rejects before triage. */
+  recheckRejects?: boolean;
   now?: Date;
   log?: (msg: string) => void;
 }
@@ -35,8 +39,11 @@ export interface SourceSummary {
   passed: number;
   rejected: number;
   pending: number;
+  /** With `recheckRejects`: stored rule rejects re-checked, and how many now pass the rules. */
+  rechecked?: number;
+  revived?: number;
   error?: string;
-  /** Dry run only: every new posting with its verdicts. */
+  /** Dry run only: every new (or revived) posting with its verdicts. */
   evaluated?: Evaluated[];
 }
 
@@ -94,6 +101,36 @@ async function triagePending(db: DB, llm: LlmFn, source: string): Promise<{ pass
   return { passed, rejected, pending: pending.length - passed.length - rejected };
 }
 
+/** A stored job as the rules see a posting. */
+const asPosting = (j: Job): RawPosting => ({
+  source: j.source,
+  externalId: j.externalId,
+  title: j.title,
+  company: j.companyName,
+  location: j.location,
+  url: j.url,
+  salary: j.compMax ? `$${j.compMin ?? j.compMax} - $${j.compMax}` : null,
+  jdText: j.jdText,
+  workMode: j.workMode === "onsite" || j.workMode === "hybrid" || j.workMode === "remote" ? j.workMode : null,
+});
+
+/**
+ * Re-apply the current rules to a source's stored rule rejects. Ones that now pass become `pending`
+ * (unless `dryRun`); ones still rejected keep their row, with the reason updated to the current rule.
+ */
+export function recheckRuleRejects(db: DB, source: string, cfg: DiscoveryConfig, dryRun = false): { rechecked: number; revived: Job[] } {
+  const rows = db.select().from(jobs).where(and(eq(jobs.source, source), eq(jobs.triage, "rejected"), like(jobs.triageReason, "rules:%"))).all();
+  const revived: Job[] = [];
+  for (const j of rows) {
+    const r = applyRules(asPosting(j), cfg);
+    if (r.pass) revived.push(j);
+    if (dryRun) continue;
+    if (r.pass) db.update(jobs).set({ triage: "pending", triageReason: null }).where(eq(jobs.id, j.id)).run();
+    else if (j.triageReason !== `rules: ${r.reason}`) db.update(jobs).set({ triageReason: `rules: ${r.reason}` }).where(eq(jobs.id, j.id)).run();
+  }
+  return { rechecked: rows.length, revived };
+}
+
 async function runSource(o: RunOptions, source: Source, now: Date, log: (m: string) => void): Promise<{ summary: SourceSummary; matches: Job[] }> {
   const { db, cfg, llm } = o;
   const summary: SourceSummary = { source: source.id, fetched: 0, inserted: 0, passed: 0, rejected: 0, pending: 0 };
@@ -104,9 +141,19 @@ async function runSource(o: RunOptions, source: Source, now: Date, log: (m: stri
     const batch = await source.fetch({ db, llm, now, log });
     summary.fetched = batch.postings.length;
     const fresh = freshPostings(db, batch.postings).map((f) => ({ ...f, rules: applyRules(f.posting, cfg) }));
+    let revived: Job[] = [];
+    if (o.recheckRejects) {
+      const r = recheckRuleRejects(db, source.id, cfg, o.dryRun);
+      revived = r.revived;
+      summary.rechecked = r.rechecked;
+      summary.revived = revived.length;
+    }
 
     if (o.dryRun) {
-      const evaluated: Evaluated[] = fresh.map((f) => ({ posting: f.posting, rules: f.rules }));
+      const evaluated: Evaluated[] = [
+        ...fresh.map((f) => ({ posting: f.posting, rules: f.rules })),
+        ...revived.map((j) => ({ posting: asPosting(j), rules: applyRules(asPosting(j), cfg) })),
+      ];
       const survivors = evaluated.filter((e) => e.rules.pass);
       if (!o.skipTriage && survivors.length) {
         const v = await triage(survivors.map((e) => e.posting), llm);
@@ -119,7 +166,7 @@ async function runSource(o: RunOptions, source: Source, now: Date, log: (m: stri
       summary.inserted = fresh.length;
       summary.passed = evaluated.filter((e) => e.rules.pass && e.triage && !e.triage.reject).length;
       summary.rejected = evaluated.filter((e) => !e.rules.pass || e.triage?.reject).length;
-      summary.pending = fresh.length - summary.passed - summary.rejected;
+      summary.pending = evaluated.length - summary.passed - summary.rejected;
       return { summary, matches };
     }
 
