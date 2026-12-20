@@ -4,8 +4,36 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openDb } from "./db.js";
-import { DEDUPE_KEY_VERSION, dedupeKey, locationKey, normCompany, normQuestion, normTitle } from "./normalize.js";
+import { DEDUPE_KEY_VERSION, atsJobKey, dedupeKey, locationKey, normCompany, normQuestion, normTitle } from "./normalize.js";
 import { jobs } from "./schema.js";
+
+describe("atsJobKey", () => {
+  it("keys Greenhouse postings by numeric id from board, custom-domain and embed URLs", () => {
+    expect(atsJobKey("https://job-boards.greenhouse.io/clear/jobs/8486478")).toBe("greenhouse:8486478");
+    expect(atsJobKey("https://boards.greenhouse.io/clear/jobs/8486478?t=abc")).toBe("greenhouse:8486478");
+    expect(atsJobKey("http://block.xyz/careers/jobs/5515919008?gh_jid=5515919008")).toBe("greenhouse:5515919008");
+    expect(atsJobKey("https://www.payoneer.com/careers/position/8488431/?gh_jid=8488431")).toBe("greenhouse:8488431");
+    expect(atsJobKey("https://boards.greenhouse.io/embed/job_app?for=clear&token=8486478")).toBe("greenhouse:8486478");
+  });
+  it("keys Lever and Ashby postings by uuid, ignoring apply/application suffixes", () => {
+    const lever = "lever:af0b5765-2772-454f-ac49-7c3dcc2bcaec";
+    expect(atsJobKey("https://jobs.lever.co/ippon/af0b5765-2772-454f-ac49-7c3dcc2bcaec")).toBe(lever);
+    expect(atsJobKey("https://jobs.lever.co/ippon/af0b5765-2772-454f-ac49-7c3dcc2bcaec/apply")).toBe(lever);
+    const ashby = "ashby:bf3a50ca-dcf6-4628-ad23-1d48b347a148";
+    expect(atsJobKey("https://jobs.ashbyhq.com/rillet/bf3a50ca-dcf6-4628-ad23-1d48b347a148")).toBe(ashby);
+    expect(atsJobKey("https://jobs.ashbyhq.com/rillet/bf3a50ca-dcf6-4628-ad23-1d48b347a148/application")).toBe(ashby);
+  });
+  it("keys Workday postings by tenant and requisition id", () => {
+    expect(atsJobKey("https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobs/job/NEW-YORK-NY/Lead-Software-Engineer---Payments_R-593252")).toBe("workday:wf:r-593252");
+    expect(atsJobKey("https://citi.wd5.myworkdayjobs.com/2/job/New-York-New-York-United-States/Low-Latency-Rust-Software-Engineer_261016849-1")).toBe("workday:citi:261016849-1");
+    expect(atsJobKey("https://citi.wd5.myworkdayjobs.com/en-US/2/job/New-York-New-York-United-States/Low-Latency-Rust-Software-Engineer_261016849-1/apply")).toBe("workday:citi:261016849-1");
+  });
+  it("returns null for non-ATS or unparseable URLs", () => {
+    expect(atsJobKey("https://example.com/careers/123")).toBeNull();
+    expect(atsJobKey("https://jobs.lever.co/ippon")).toBeNull();
+    expect(atsJobKey("u")).toBeNull();
+  });
+});
 
 describe("normalize", () => {
   it("strips company suffixes and punctuation", () => {

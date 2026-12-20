@@ -112,6 +112,15 @@ describe("queue", () => {
     expect(r.json()).toEqual({ id: keep.id, status: "dismissed" });
     expect(((await app.inject({ url: "/jobs/queue" })).json() as unknown[]).length).toBe(1);
 
+    const dismissed = (await app.inject({ url: "/jobs/queue?view=dismissed" })).json() as { title: string }[];
+    expect(dismissed.map((j) => j.title).sort()).toEqual(["dismissed", "keep"]);
+    await app.inject({ method: "POST", url: `/jobs/${keep.id}/status`, payload: { status: "new" } }); // Restore
+    expect(((await app.inject({ url: "/jobs/queue?view=dismissed" })).json() as unknown[]).length).toBe(1);
+    expect((await app.inject({ url: "/jobs/queue?view=bogus" })).statusCode).toBe(400);
+    const html = (await app.inject({ url: "/queue" })).body;
+    expect(html).toContain('id="showDismissed"');
+    expect(html).toContain("Restore");
+
     expect((await app.inject({ method: "POST", url: `/jobs/${keep.id}/status`, payload: { status: "applied" } })).statusCode).toBe(400);
     expect((await app.inject({ method: "POST", url: "/jobs/99999/status", payload: { status: "queued" } })).statusCode).toBe(404);
     expect((await app.inject({ url: "/queue" })).headers["content-type"]).toMatch(/text\/html/);
